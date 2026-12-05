@@ -3,7 +3,7 @@ import React, { useContext, useRef, useState } from "react";
 import { browser } from "../browser.js";
 import { ChildDescriptionsContext } from "../contexts/ChildDescriptionsContext.js";
 import { useClientLayoutEffect } from "../hooks/useClientLayoutEffect.js";
-import { TrailingHackViewDesc, sortViewDescs } from "../viewdesc.js";
+import { BufferHackViewDesc, sortViewDescs } from "../viewdesc.js";
 
 type Props = {
   getPos: () => number;
@@ -11,7 +11,7 @@ type Props = {
 
 export function SeparatorHackView({ getPos }: Props) {
   const { siblingsRef, parentRef } = useContext(ChildDescriptionsContext);
-  const viewDescRef = useRef<TrailingHackViewDesc | null>(null);
+  const viewDescRef = useRef<BufferHackViewDesc | null>(null);
   const ref = useRef<HTMLImageElement | null>(null);
   const [shouldRender, setShouldRender] = useState(false);
 
@@ -31,7 +31,7 @@ export function SeparatorHackView({ getPos }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useClientLayoutEffect(() => {
     const nonHackSiblings = siblingsRef.current.filter(
-      (viewdesc) => !(viewdesc instanceof TrailingHackViewDesc)
+      (viewdesc) => !(viewdesc instanceof BufferHackViewDesc)
     );
     const lastSibling = nonHackSiblings[nonHackSiblings.length - 1];
     if (
@@ -46,7 +46,7 @@ export function SeparatorHackView({ getPos }: Props) {
     if (!ref.current) return;
 
     if (!viewDescRef.current) {
-      viewDescRef.current = new TrailingHackViewDesc(
+      viewDescRef.current = new BufferHackViewDesc(
         parentRef.current,
         [],
         getPos,

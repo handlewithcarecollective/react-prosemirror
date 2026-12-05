@@ -86,15 +86,6 @@ export class StaticEditorView implements AbstractEditorView {
     // pass
   }
 
-  domSelectionRange() {
-    return {
-      anchorNode: null,
-      anchorOffset: 0,
-      focusNode: null,
-      focusOffset: 0,
-    };
-  }
-
   domSelection() {
     return null;
   }

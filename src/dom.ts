@@ -26,20 +26,20 @@ let reusedRange: Range | null = null;
 // Note that this will always return the same range, because DOM range
 // objects are every expensive, and keep slowing down subsequent DOM
 // updates, for some reason.
-export const textRange = function (node: Text, from?: number, to?: number) {
+export function textRange(node: Text, from?: number, to?: number) {
   const range = reusedRange || (reusedRange = document.createRange());
   range.setEnd(node, to == null ? node.nodeValue!.length : to);
   range.setStart(node, from || 0);
   return range;
-};
+}
 
 // Scans forward and backward through DOM positions equivalent to the
 // given one to see if the two are in the same place (i.e. after a
 // text node vs at the end of that text node)
-export const isEquivalentPosition = function (
+export function isEquivalentPosition(
   node: Node,
   off: number,
-  targetNode: Node,
+  targetNode: Node | null,
   targetOff: number
 ) {
   return (
@@ -47,7 +47,7 @@ export const isEquivalentPosition = function (
     (scanFor(node, off, targetNode, targetOff, -1) ||
       scanFor(node, off, targetNode, targetOff, 1))
   );
-};
+}
 
 const atomElements = /^(img|br|input|textarea|hr)$/i;
 
@@ -64,22 +64,21 @@ function scanFor(
       const parent = node.parentNode;
       if (
         !parent ||
-        parent.nodeType != 1 ||
-        hasBlockDesc(node) ||
+        !isElt(parent) ||
+        hasNodeDesc(node) ||
         atomElements.test(node.nodeName) ||
         (node as HTMLElement).contentEditable == "false"
       )
         return false;
       off = domIndex(node) + (dir < 0 ? 0 : 1);
       node = parent;
-    } else if (node.nodeType == 1) {
+    } else if (isElt(node)) {
       const child = node.childNodes[off + (dir < 0 ? -1 : 0)]!;
-      if (
-        child.nodeType == 1 &&
-        (child as HTMLElement).contentEditable == "false"
-      ) {
+      if (isElt(child) && child.contentEditable == "false") {
         if (child.pmViewDesc?.ignoreForSelection) off += dir;
         else return false;
+      } else if (hasNodeDesc(child) || atomElements.test(child.nodeName)) {
+        return false;
       } else {
         node = child;
         off = dir < 0 ? nodeSize(node) : 0;
@@ -92,6 +91,19 @@ function scanFor(
 
 export function nodeSize(node: Node) {
   return node.nodeType == 3 ? node.nodeValue!.length : node.childNodes.length;
+}
+
+export function isElt(node: Node): node is HTMLElement {
+  return node.nodeType == 1;
+}
+export function isText(node: Node): node is Text {
+  return node.nodeType == 3;
+}
+
+export function contains(parent: Node, child: Node | null) {
+  return child
+    ? parent.contains(isElt(child) ? child : child.parentNode)
+    : false;
 }
 
 export function isOnEdge(node: Node, offset: number, parent: Node) {
@@ -110,21 +122,21 @@ export function isOnEdge(node: Node, offset: number, parent: Node) {
   return false;
 }
 
-export function hasBlockDesc(dom: Node) {
+export function hasNodeDesc(dom: Node, isBlock = false) {
   let desc;
   for (let cur: Node | null = dom; cur; cur = cur.parentNode)
     if ((desc = cur.pmViewDesc)) break;
   return (
     desc &&
     desc.node &&
-    desc.node.isBlock &&
+    (!isBlock || desc.node.isBlock) &&
     (desc.dom == dom || desc.contentDOM == dom)
   );
 }
 
 // Work around Chrome issue https://bugs.chromium.org/p/chromium/issues/detail?id=447523
 // (isCollapsed inappropriately returns true in shadow dom)
-export const selectionCollapsed = function (domSel: DOMSelectionRange) {
+export function selectionCollapsed(domSel: DOMSelectionRange) {
   return (
     domSel.focusNode &&
     isEquivalentPosition(
@@ -134,7 +146,7 @@ export const selectionCollapsed = function (domSel: DOMSelectionRange) {
       domSel.anchorOffset
     )
   );
-};
+}
 
 export function keyEvent(keyCode: number, key: string) {
   const event = document.createEvent("Event") as KeyboardEvent;

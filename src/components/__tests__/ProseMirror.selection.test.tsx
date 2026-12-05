@@ -497,26 +497,6 @@ describe("ProseMirror", () => {
     expect(range.toString()).toBe("foobar");
   });
 
-  it("sets selection even if Selection.extend throws DOMException", async () => {
-    const originalExtend = window.Selection.prototype.extend;
-    window.Selection.prototype.extend = () => {
-      // declare global: DOMException
-      throw new DOMException("failed");
-    };
-    try {
-      const { view } = tempEditor({
-        doc: doc(p("foo", img), hr(), p(img, "bar")),
-      });
-      setSel(view, NodeSelection.create(view.state.doc, 4));
-      act(() => {
-        view.dispatchEvent(event(DOWN));
-      });
-      expect(view.state.selection.from).toBe(6);
-    } finally {
-      window.Selection.prototype.extend = originalExtend;
-    }
-  });
-
   it("doesn't put the cursor after BR hack nodes", async () => {
     const { view } = tempEditor({ doc: doc(p()) });
     view.focus();

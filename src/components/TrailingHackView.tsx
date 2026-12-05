@@ -2,7 +2,7 @@ import React, { useContext, useRef } from "react";
 
 import { ChildDescriptionsContext } from "../contexts/ChildDescriptionsContext.js";
 import { useClientLayoutEffect } from "../hooks/useClientLayoutEffect.js";
-import { TrailingHackViewDesc, sortViewDescs } from "../viewdesc.js";
+import { BufferHackViewDesc, sortViewDescs } from "../viewdesc.js";
 
 type Props = {
   getPos: () => number;
@@ -10,7 +10,7 @@ type Props = {
 
 export function TrailingHackView({ getPos }: Props) {
   const { siblingsRef, parentRef } = useContext(ChildDescriptionsContext);
-  const viewDescRef = useRef<TrailingHackViewDesc | null>(null);
+  const viewDescRef = useRef<BufferHackViewDesc | null>(null);
 
   const ref = useRef<(HTMLBRElement & HTMLImageElement) | null>(null);
 
@@ -29,7 +29,7 @@ export function TrailingHackView({ getPos }: Props) {
     if (!ref.current) return;
 
     if (!viewDescRef.current) {
-      viewDescRef.current = new TrailingHackViewDesc(
+      viewDescRef.current = new BufferHackViewDesc(
         parentRef.current,
         [],
         getPos,
