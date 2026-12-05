@@ -23,17 +23,15 @@ export const CursorWrapper = forwardRef<
   useEditorEffect((view) => {
     if (!(view instanceof ReactEditorView) || !innerRef.current) return;
 
-    view.domObserver.disconnectSelection();
     const domSel = view.domSelection() as Selection;
     if (!domSel.isCollapsed) return;
     const node = innerRef.current;
 
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     domSel.collapse(node.parentNode!, domIndex(node) + 1);
+    view.domSel.ignore();
 
     view.cursorWrapped = true;
-
-    view.domObserver.connectSelection();
 
     return () => {
       view.cursorWrapped = false;

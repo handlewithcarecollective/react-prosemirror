@@ -9,7 +9,7 @@ import {
 import { AbstractEditorView, NodeViewSet } from "./AbstractEditorView.js";
 import { EMPTY_STATE } from "./constants.js";
 import { DOMNode, DOMSelection, DOMSelectionRange } from "./dom.js";
-import { NodeViewDesc, ViewDesc } from "./viewdesc.js";
+import { Damage, NodeViewDesc, ViewDesc } from "./viewdesc.js";
 
 function buildNodeViews(view: ReactEditorView) {
   const result: NodeViewSet = Object.create(null);
@@ -36,16 +36,31 @@ function changedNodeViews(a: NodeViewSet, b: NodeViewSet) {
 }
 
 interface DOMObserver {
-  observer: MutationObserver | null;
+  observer: MutationObserver;
   queue: MutationRecord[];
   start(): void;
   stop(): void;
-  onSelectionChange(): void;
-  setCurSelection(): void;
-  disconnectSelection(): void;
-  connectSelection(): void;
+  stopped<T>(f: () => T): T;
+  forceFlush(always?: boolean): void;
+  started: boolean;
   flush(): void;
   lastChangedTextNode: Text | null;
+}
+
+interface StoredDOMSel extends DOMSelectionRange {
+  eq(sel: DOMSelectionRange): boolean;
+}
+
+interface DOMSelState {
+  range: StoredDOMSel;
+  active: boolean;
+  synced: boolean;
+  read(): boolean | undefined;
+  readRange(): StoredDOMSel;
+  sync(force?: boolean): void;
+  ignore(sel?: DOMSelectionRange): void;
+  destroy(): void;
+  onSelectionChange(): void;
 }
 
 interface InputState {
@@ -68,10 +83,7 @@ interface InputState {
   lastSelectionOrigin: string | null;
   lastSelectionTime: number;
   lastTouch: number;
-  mouseDown: {
-    allowDefault: boolean;
-    delayedSelectionSync: boolean;
-  } | null;
+  mouseSelecting: { affinity: -1 | 0 | 1; pos: number } | null;
 }
 
 /**
@@ -100,6 +112,8 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
 
   declare domSelectionRange: () => DOMSelectionRange;
 
+  declare domSel: DOMSelState;
+
   declare domSelection: () => DOMSelection | null;
 
   private nextProps: DirectEditorProps;
@@ -127,10 +141,13 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
       // We'll set everything else ourselves and apply props during layout.
       super(place, { state: EMPTY_STATE });
       this.domObserver.stop();
-      this.domObserver.observer = null;
       this.domObserver.queue = [];
-      const originalOnSelectionChange = this.domObserver.onSelectionChange;
-      this.domObserver.onSelectionChange = () => {
+      this.domObserver.start = () => {
+        // this.domObserver is not nullable but we can override it's start to do nothing
+      };
+      this.domSel.destroy();
+      const originalOnSelectionChange = this.domSel.onSelectionChange;
+      this.domSel.onSelectionChange = () => {
         // During a composition, we completely pause React-driven
         // selection and DOM updates. Compositions are "fragile";
         // in Safari, even updating the selection to the same
@@ -138,6 +155,15 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
         // composition.
         if (this.composing) return;
         originalOnSelectionChange();
+      };
+      this.domSel.read();
+      const originalSync = this.domSel.sync.bind(this.domSel);
+      this.domSel.sync = (force?: boolean) => {
+        if (this.composing || this.cursorWrapped) {
+          this.domSel.ignore();
+          return;
+        }
+        originalSync(force);
       };
     } finally {
       place.mount.replaceChildren(...reactContent);
@@ -291,7 +317,9 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
     // Force the base class to try to update the document. React updated it, but
     // this ensures that the base class validates the DOM selection and invokes
     // node view selection callbacks.
-    this.docView.markDirty(-1, -1);
+    this.docView.markDamage(Damage.ChildList);
+
+    this.domSel.range = this.domSel.readRange();
 
     super.update(this.nextProps);
 

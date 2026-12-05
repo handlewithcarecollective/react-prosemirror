@@ -31,11 +31,5 @@ export interface AbstractEditorView {
     f: (value: NonNullable<EditorProps[PropName]>) => Result
   ): Result | undefined;
   destroy(): void;
-  domSelectionRange(): {
-    anchorNode: Node | null;
-    anchorOffset: number;
-    focusNode: Node | null;
-    focusOffset: number;
-  };
   domSelection(): DOMSelection | null;
 }

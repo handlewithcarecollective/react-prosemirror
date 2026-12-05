@@ -117,7 +117,7 @@ export function useNodeViewDescription(
     const { node, decorations, innerDecorations } = props;
     return (
       viewDesc.matchesNode(node, decorations, innerDecorations) ||
-      viewDesc.update(node, decorations, innerDecorations, view)
+      viewDesc.update(node, decorations, innerDecorations, view, props.getPos())
     );
   });
 

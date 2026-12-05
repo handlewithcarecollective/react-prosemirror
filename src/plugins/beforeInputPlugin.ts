@@ -214,18 +214,7 @@ export function beforeInputPlugin() {
             // node depending on the user's last navigation direction, and the
             // IME composes into whichever one it found.
           } else if (view.state.selection.empty && view.domSelection()) {
-            view.domObserver.disconnectSelection();
-            try {
-              view.docView.setSelection(
-                view.state.selection.anchor,
-                view.state.selection.head,
-                view,
-                true // force — skip the isEquivalentPosition early-return
-              );
-            } finally {
-              view.domObserver.setCurSelection();
-              view.domObserver.connectSelection();
-            }
+            view.domSel.sync(true);
           }
 
           const freezeFrom = view.state.selection.$from.before();

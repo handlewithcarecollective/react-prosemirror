@@ -9,9 +9,8 @@ import {
 } from "prosemirror-view";
 
 import { ReactEditorView } from "./ReactEditorView.js";
-import { browser } from "./browser.js";
 import { InternalDecorationSource } from "./decorations/internalTypes.js";
-import { DOMNode, domIndex, isEquivalentPosition } from "./dom.js";
+import { DOMNode, contains, domIndex, isElt } from "./dom.js";
 
 declare global {
   interface Node {
@@ -42,8 +41,8 @@ export type ViewMutationRecord =
 // They form a doubly-linked mutable tree, starting at `view.docView`.
 
 export function sortViewDescs(a: ViewDesc, b: ViewDesc) {
-  if (a instanceof TrailingHackViewDesc) return 1;
-  if (b instanceof TrailingHackViewDesc) return -1;
+  if (a instanceof BufferHackViewDesc) return 1;
+  if (b instanceof BufferHackViewDesc) return -1;
   const posDiff = a.getPos() - b.getPos();
   if (posDiff !== 0) return posDiff;
   // When two descs share the same PM position (e.g. a zero-width widget
@@ -57,15 +56,20 @@ export function sortViewDescs(a: ViewDesc, b: ViewDesc) {
   return 0;
 }
 
-const NOT_DIRTY = 0,
-  CHILD_DIRTY = 1,
-  CONTENT_DIRTY = 2,
-  NODE_DIRTY = 3;
+// Bit field used to track DOM damage to a view structure or its
+// content.
+export const enum Damage {
+  None = 0,
+  Child = 1, // At least one child has some kind of damage
+  ChildList = 2, // Nodes have been added or removed in the child list, or a mark was damaged
+  Structure = 4, // The node's own structure or that of a wrapping decoration has been damaged
+  Text = 8, // The text content of a text node was changed
+}
 
 // Superclass for the various kinds of descriptions. Defines their
 // basic structure and shared methods.
 export class ViewDesc {
-  dirty = NOT_DIRTY;
+  damage = Damage.None;
   node!: Node | null;
 
   constructor(
@@ -165,10 +169,7 @@ export class ViewDesc {
   localPosFromDOM(dom: DOMNode, offset: number, bias: number): number {
     // If the DOM position is in the content, use the child desc after
     // it to figure out a position.
-    if (
-      this.contentDOM &&
-      this.contentDOM.contains(dom.nodeType == 1 ? dom : dom.parentNode)
-    ) {
+    if (this.contentDOM && contains(this.contentDOM, dom)) {
       if (bias < 0) {
         let domBefore, desc: ViewDesc | undefined;
         if (dom == this.contentDOM) {
@@ -219,7 +220,18 @@ export class ViewDesc {
       this.contentDOM != this.dom &&
       this.dom.contains(this.contentDOM)
     ) {
-      atEnd = dom.compareDocumentPosition(this.contentDOM) & 2;
+      const rel = dom.compareDocumentPosition(this.contentDOM);
+      if (rel & 16) {
+        // this.contentDOM is inside dom
+        atEnd =
+          offset >
+          Array.from(dom.childNodes).findIndex((n) =>
+            n.contains(this.contentDOM)
+          );
+      } else {
+        // Check if after or before
+        atEnd = !(rel & 4);
+      }
     } else if (this.dom.firstChild) {
       if (offset == 0)
         for (let search = dom; ; search = search.parentNode!) {
@@ -261,9 +273,7 @@ export class ViewDesc {
         if (
           first &&
           (nodeDOM = (desc as NodeViewDesc).nodeDOM) &&
-          !(nodeDOM.nodeType == 1
-            ? nodeDOM.contains(dom.nodeType == 1 ? dom : dom.parentNode)
-            : nodeDOM == dom)
+          !(isElt(nodeDOM) ? contains(nodeDOM, dom) : nodeDOM == dom)
         )
           first = false;
         else return desc as ViewDesc | NodeViewDesc | undefined;
@@ -289,7 +299,7 @@ export class ViewDesc {
 
   // Find the desc for the node after the given pos, if any. (When a
   // parent node overrode rendering, there might not be one.)
-  descAt(pos: number): ViewDesc | undefined {
+  descAt(pos: number): NodeViewDesc | undefined {
     for (let i = 0, offset = 0; i < this.children.length; i++) {
       let child = this.children[i]!;
       const end = offset + child.size;
@@ -303,7 +313,7 @@ export class ViewDesc {
             }
           }
         }
-        return child;
+        return child as NodeViewDesc;
       }
       if (pos < end) return child.descAt(pos - offset - child.border);
       offset = end;
@@ -322,7 +332,7 @@ export class ViewDesc {
     for (let curPos = 0; i < this.children.length; i++) {
       const child = this.children[i]!,
         end = curPos + child.size;
-      if (end > pos || child instanceof TrailingHackViewDesc) {
+      if (end > pos) {
         offset = pos - curPos;
         break;
       }
@@ -335,15 +345,16 @@ export class ViewDesc {
         side
       );
     // Go back if there were any zero-length widgets with side >= 0 before this point
-    for (
-      let prev;
-      i &&
-      !(prev = this.children[i - 1]!).size &&
-      prev instanceof WidgetViewDesc &&
-      prev.side >= 0;
-      i--
-    ) {
-      // ...
+    for (; i > 0; i--) {
+      const prev = this.children[i - 1];
+      if (
+        prev?.size ||
+        !(
+          prev instanceof BufferHackViewDesc ||
+          (prev instanceof WidgetViewDesc && prev.side >= 0)
+        )
+      )
+        break;
     }
     // Scan towards the first useable node
     if (side <= 0) {
@@ -464,147 +475,10 @@ export class ViewDesc {
 
   domAfterPos(pos: number): DOMNode {
     const { node, offset } = this.domFromPos(pos, 0);
-    if (node.nodeType != 1 || offset == node.childNodes.length)
+    if (!isElt(node) || offset == node.childNodes.length)
       throw new RangeError("No node after pos " + pos);
     // @ts-expect-error ...
     return node.childNodes[offset];
-  }
-
-  // View descs are responsible for setting any selection that falls
-  // entirely inside of them, so that custom implementations can do
-  // custom things with the selection. Note that this falls apart when
-  // a selection starts in such a node and ends in another, in which
-  // case we just use whatever domFromPos produces as a best effort.
-  setSelection(
-    anchor: number,
-    head: number,
-    view: ReactEditorView,
-    force = false
-  ): void {
-    if (view.composing) return;
-    // If the selection falls entirely in a child, give it to that child
-    const from = Math.min(anchor, head),
-      to = Math.max(anchor, head);
-    for (let i = 0, offset = 0; i < this.children.length; i++) {
-      const child = this.children[i]!,
-        end = offset + child.size;
-      if (from > offset && to < end)
-        return child.setSelection(
-          anchor - offset - child.border,
-          head - offset - child.border,
-          view,
-          force
-        );
-      offset = end;
-    }
-
-    let anchorDOM = this.domFromPos(anchor, anchor ? -1 : 1);
-    let headDOM =
-      head == anchor ? anchorDOM : this.domFromPos(head, head ? -1 : 1);
-
-    const domSel = (view.root as Document).getSelection()!;
-    const selRange = view.domSelectionRange();
-
-    let brKludge = false;
-    // On Firefox, using Selection.collapse to put the cursor after a
-    // BR node for some reason doesn't always work (#1073). On Safari,
-    // the cursor sometimes inexplicable visually lags behind its
-    // reported position in such situations (#1092).
-    if ((browser.gecko || browser.safari) && anchor == head) {
-      const { node, offset } = anchorDOM;
-      if (node.nodeType == 3) {
-        brKludge = !!(offset && node.nodeValue?.[offset - 1] == "\n");
-        // Issue #1128
-
-        if (brKludge && offset == node.nodeValue!.length) {
-          for (
-            let scan: DOMNode | null = node, after;
-            scan;
-            scan = scan.parentNode
-          ) {
-            if ((after = scan.nextSibling)) {
-              if (after.nodeName == "BR")
-                anchorDOM = headDOM = {
-                  node: after.parentNode!,
-                  offset: domIndex(after) + 1,
-                };
-              break;
-            }
-            const desc = scan.pmViewDesc;
-            if (desc && desc.node && desc.node.isBlock) break;
-          }
-        }
-      } else {
-        const prev = node.childNodes[offset - 1];
-        // @ts-expect-error ...
-        brKludge =
-          prev &&
-          (prev.nodeName == "BR" ||
-            (prev as HTMLElement).contentEditable == "false");
-      }
-    }
-    // Firefox can act strangely when the selection is in front of an
-    // uneditable node. See #1163 and https://bugzilla.mozilla.org/show_bug.cgi?id=1709536
-    if (
-      browser.gecko &&
-      selRange.focusNode &&
-      selRange.focusNode != headDOM.node &&
-      selRange.focusNode.nodeType == 1
-    ) {
-      const after = selRange.focusNode.childNodes[selRange.focusOffset];
-      if (after && (after as HTMLElement).contentEditable == "false")
-        force = true;
-    }
-
-    if (
-      view.cursorWrapped ||
-      (!(force || (brKludge && browser.safari)) &&
-        isEquivalentPosition(
-          anchorDOM.node,
-          anchorDOM.offset,
-          selRange.anchorNode!,
-          selRange.anchorOffset
-        ) &&
-        isEquivalentPosition(
-          headDOM.node,
-          headDOM.offset,
-          selRange.focusNode!,
-          selRange.focusOffset
-        ))
-    ) {
-      return;
-    }
-
-    // Selection.extend can be used to create an 'inverted' selection
-    // (one where the focus is before the anchor), but not all
-    // browsers support it yet.
-    let domSelExtended = false;
-    if ((domSel.extend || anchor == head) && !brKludge) {
-      domSel.collapse(anchorDOM.node, anchorDOM.offset);
-      try {
-        if (anchor != head) domSel.extend(headDOM.node, headDOM.offset);
-        domSelExtended = true;
-      } catch (_) {
-        // In some cases with Chrome the selection is empty after calling
-        // collapse, even when it should be valid. This appears to be a bug, but
-        // it is difficult to isolate. If this happens fallback to the old path
-        // without using extend.
-        // Similarly, this could crash on Safari if the editor is hidden, and
-        // there was no selection.
-      }
-    }
-    if (!domSelExtended) {
-      if (anchor > head) {
-        const tmp = anchorDOM;
-        anchorDOM = headDOM;
-        headDOM = tmp;
-      }
-      const range = document.createRange();
-      range.setEnd(headDOM.node, headDOM.offset);
-      range.setStart(anchorDOM.node, anchorDOM.offset);
-      domSel.removeAllRanges();
-      domSel.addRange(range);
-    }
   }
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
@@ -619,47 +493,21 @@ export class ViewDesc {
     );
   }
 
-  // Remove a subtree of the element tree that has been touched
-  // by a DOM change, so that the next update will redraw it.
-  markDirty(from: number, to: number) {
-    for (let offset = 0, i = 0; i < this.children.length; i++) {
-      const child = this.children[i]!,
-        end = offset + child.size;
-      if (
-        offset == end ? from <= end && to >= offset : from < end && to > offset
-      ) {
-        const startInside = offset + child.border,
-          endInside = end - child.border;
-        if (from >= startInside && to <= endInside) {
-          this.dirty =
-            from == offset || to == end ? CONTENT_DIRTY : CHILD_DIRTY;
-          if (
-            from == startInside &&
-            to == endInside &&
-            (child.contentLost || child.dom.parentNode != this.contentDOM)
-          )
-            child.dirty = NODE_DIRTY;
-          else child.markDirty(from - startInside, to - startInside);
-          return;
-        } else {
-          child.dirty =
-            child.dom == child.contentDOM &&
-            child.dom.parentNode == this.contentDOM &&
-            !child.children.length
-              ? CONTENT_DIRTY
-              : NODE_DIRTY;
-        }
-      }
-      offset = end;
+  markDamage(damage: Damage) {
+    if (damage) {
+      this.damage |= damage;
+      this.markParentDamage();
     }
-    this.dirty = CONTENT_DIRTY;
   }
 
-  markParentsDirty() {
-    let level = 1;
-    for (let node = this.parent; node; node = node.parent, level++) {
-      const dirty = level == 1 ? CONTENT_DIRTY : CHILD_DIRTY;
-      if (node.dirty < dirty) node.dirty = dirty;
+  markParentDamage() {
+    /* eslint-disable-next-line @typescript-eslint/no-this-alias */
+    for (let cur: ViewDesc = this; ; ) {
+      const { parent } = cur;
+
+      if (!parent || parent.damage & Damage.Child) break;
+      parent.damage |= Damage.Child;
+      cur = parent;
     }
   }
 
@@ -694,10 +542,7 @@ export class WidgetViewDesc extends ViewDesc {
   }
 
   matchesWidget(widget: Decoration) {
-    return (
-      this.dirty == NOT_DIRTY &&
-      (widget as any).type.eq((this.widget as any).type)
-    );
+    return !this.damage && (widget as any).type.eq((this.widget as any).type);
   }
 
   parseRule() {
@@ -806,7 +651,7 @@ export class MarkViewDesc extends ViewDesc {
   }
 
   parseRule() {
-    if (this.dirty & NODE_DIRTY || this.mark.type.spec.reparseInView)
+    if (this.damage & Damage.Structure || this.mark.type.spec.reparseInView)
       return null;
     return {
       mark: this.mark.type.name,
@@ -816,18 +661,12 @@ export class MarkViewDesc extends ViewDesc {
   }
 
   matchesMark(mark: Mark) {
-    return this.dirty != NODE_DIRTY && this.mark.eq(mark);
+    return !(this.damage & Damage.Structure) && this.mark.eq(mark);
   }
 
-  markDirty(from: number, to: number) {
-    super.markDirty(from, to);
-    // Move dirty info to nearest node view
-    if (this.dirty != NOT_DIRTY) {
-      let parent = this.parent!;
-      while (!parent.node) parent = parent.parent!;
-      if (parent.dirty < this.dirty) parent.dirty = this.dirty;
-      this.dirty = NOT_DIRTY;
-    }
+  markDamage(damage: Damage) {
+    this.damage |= damage;
+    this.parent?.markDamage(Damage.ChildList);
   }
 
   ignoreMutation(mutation: ViewMutationRecord) {
@@ -894,7 +733,7 @@ export class NodeViewDesc extends ViewDesc {
           addedNodes &&
           addedNodes.find(
             (n) =>
-              n.nodeType == 1 &&
+              isElt(n) &&
               addedNodes.indexOf(n.parentNode!) < 0 &&
               this.dom.contains(n)
           );
@@ -911,7 +750,7 @@ export class NodeViewDesc extends ViewDesc {
     innerDeco: DecorationSource
   ) {
     return (
-      this.dirty == NOT_DIRTY &&
+      !this.damage &&
       node.eq(this.node) &&
       sameOuterDeco(outerDeco, this.outerDeco) &&
       (innerDeco as InternalDecorationSource).eq(this.innerDeco)
@@ -937,10 +776,12 @@ export class NodeViewDesc extends ViewDesc {
     node: Node,
     outerDeco: readonly Decoration[],
     innerDeco: DecorationSource,
-    view: EditorView
+    view: EditorView,
+    pos: number
   ) {
-    if (this.dirty == NODE_DIRTY || !node.sameMarkup(this.node)) return false;
-    this.updateInner(node, outerDeco, innerDeco, view);
+    if (this.damage & Damage.Structure || !node.sameMarkup(this.node))
+      return false;
+    this.updateInner(node, outerDeco, innerDeco, view, pos);
     return true;
   }
 
@@ -948,35 +789,37 @@ export class NodeViewDesc extends ViewDesc {
     node: Node,
     outerDeco: readonly Decoration[],
     innerDeco: DecorationSource,
-    view: EditorView
+    view: EditorView,
+    pos: number
   ) {
     this.updateOuterDeco(outerDeco);
     this.node = node;
     this.innerDeco = innerDeco;
-    if (this.contentDOM) this.updateChildren(view, this.posAtStart);
-    this.dirty = NOT_DIRTY;
+    if (this.contentDOM) this.updateChildren(view, pos + 1);
+    this.damage = Damage.None;
   }
 
+  // TODO ok this doesnt match?
   updateOuterDeco(outerDeco: readonly Decoration[]) {
     this.outerDeco = outerDeco;
   }
 
   // Mark this node as being the selected node.
   selectNode() {
-    if (this.nodeDOM.nodeType == 1)
-      (this.nodeDOM as HTMLElement).classList.add("ProseMirror-selectednode");
-    if (this.contentDOM || !this.node.type.spec.draggable)
-      (this.dom as HTMLElement).draggable = true;
+    if (isElt(this.nodeDOM)) {
+      this.nodeDOM.classList.add("ProseMirror-selectednode");
+
+      if (this.contentDOM || !this.node.type.spec.draggable)
+        this.nodeDOM.draggable = true;
+    }
   }
 
   // Remove selected node marking from this node.
   deselectNode() {
-    if (this.nodeDOM.nodeType == 1) {
-      (this.nodeDOM as HTMLElement).classList.remove(
-        "ProseMirror-selectednode"
-      );
+    if (isElt(this.nodeDOM)) {
+      this.nodeDOM.classList.remove("ProseMirror-selectednode");
       if (this.contentDOM || !this.node.type.spec.draggable)
-        (this.dom as HTMLElement).removeAttribute("draggable");
+        this.nodeDOM.removeAttribute("draggable");
     }
   }
 
@@ -1023,14 +866,14 @@ export class TextViewDesc extends NodeViewDesc {
     _view: ReactEditorView
   ) {
     if (
-      this.dirty == NODE_DIRTY ||
-      (this.dirty != NOT_DIRTY && !this.inParent()) ||
+      this.damage & Damage.Structure ||
+      (this.damage && !this.inParent()) ||
       !node.sameMarkup(this.node)
     )
       return false;
     this.updateOuterDeco(outerDeco);
     this.node = node;
-    this.dirty = NOT_DIRTY;
+    this.damage = Damage.None;
     return true;
   }
 
@@ -1051,15 +894,6 @@ export class TextViewDesc extends NodeViewDesc {
     return super.localPosFromDOM(dom, offset, bias);
   }
 
-  markDirty(from: number, to: number) {
-    super.markDirty(from, to);
-    if (
-      this.dom != this.nodeDOM &&
-      (from == 0 || to == this.nodeDOM.nodeValue!.length)
-    )
-      this.dirty = NODE_DIRTY;
-  }
-
   get domAtom() {
     return false;
   }
@@ -1068,19 +902,19 @@ export class TextViewDesc extends NodeViewDesc {
     return this.node.text == text;
   }
 
-  ignoreMutation(mutation: ViewMutationRecord): boolean {
-    return mutation.type !== "characterData" && mutation.type !== "selection";
+  ignoreMutation(_mutation: ViewMutationRecord): boolean {
+    return false;
   }
 }
 
-// A dummy desc used to tag trailing BR or IMG nodes created to work
+// A dummy desc used to tag extra BR or IMG nodes created to work
 // around contentEditable terribleness.
-export class TrailingHackViewDesc extends ViewDesc {
+export class BufferHackViewDesc extends ViewDesc {
   parseRule() {
     return { ignore: true };
   }
   matchesHack(nodeName: string) {
-    return this.dirty == NOT_DIRTY && this.dom.nodeName == nodeName;
+    return !this.damage && this.dom.nodeName == nodeName;
   }
   get domAtom() {
     return true;
@@ -1093,7 +927,7 @@ export class TrailingHackViewDesc extends ViewDesc {
 // A separate subclass is used for customized node views, so that the
 // extra checks only have to be made for nodes that are actually
 // customized.
-class CustomNodeViewDesc extends NodeViewDesc {
+export class CustomNodeViewDesc extends NodeViewDesc {
   constructor(
     parent: ViewDesc | undefined,
     children: ViewDesc[],
@@ -1126,20 +960,21 @@ class CustomNodeViewDesc extends NodeViewDesc {
     node: Node,
     outerDeco: readonly Decoration[],
     innerDeco: DecorationSource,
-    view: EditorView
+    view: EditorView,
+    pos: number
   ) {
-    if (this.dirty == NODE_DIRTY) return false;
+    if (this.damage & Damage.Structure) return false;
     if (
       this.spec.update &&
       (this.node.type == node.type || this.spec.multiType)
     ) {
       const result = this.spec.update(node, outerDeco, innerDeco);
-      if (result) this.updateInner(node, outerDeco, innerDeco, view);
+      if (result) this.updateInner(node, outerDeco, innerDeco, view, pos);
       return result;
     } else if (!this.contentDOM && !node.isLeaf) {
       return false;
     } else {
-      return super.update(node, outerDeco, innerDeco, view);
+      return super.update(node, outerDeco, innerDeco, view, pos);
     }
   }
 
@@ -1151,17 +986,6 @@ class CustomNodeViewDesc extends NodeViewDesc {
     this.spec.deselectNode
       ? this.spec.deselectNode.call(this)
       : super.deselectNode();
-  }
-
-  setSelection(
-    anchor: number,
-    head: number,
-    view: ReactEditorView,
-    force: boolean
-  ) {
-    this.spec.setSelection
-      ? this.spec.setSelection.call(this, anchor, head, view.root)
-      : super.setSelection(anchor, head, view, force);
   }
 
   destroy() {
