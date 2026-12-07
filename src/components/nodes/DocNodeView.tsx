@@ -6,9 +6,11 @@ import React, {
   createElement,
   forwardRef,
   memo,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
 } from "react";
 
 import { ChildDescriptionsContext } from "../../contexts/ChildDescriptionsContext.js";
@@ -40,6 +42,47 @@ export const DocNodeView = memo(
     const innerRef = useRef<HTMLElement>(null);
     useImperativeHandle(ref, () => innerRef.current as HTMLElement);
     useImperativeHandle(setMount, () => innerRef.current as HTMLElement);
+
+    const [hideSelection, setHideSelection] = useState(false);
+    const [focused, setFocused] = useState(false);
+
+    // Persist ProseMirror-hideselection and ProseMirror-focused
+    // in React state so that they don't get blown away by re-renders
+    // that update the className prop
+    useEffect(() => {
+      if (!innerRef.current) return;
+
+      function syncPmClassNames() {
+        if (!innerRef.current) return;
+        setHideSelection(
+          innerRef.current.classList.contains("ProseMirror-hideselection")
+        );
+        setFocused(innerRef.current.classList.contains("ProseMirror-focused"));
+      }
+
+      const observer = new MutationObserver((mutations) => {
+        if (!innerRef.current) return;
+        if (
+          !mutations.some(
+            (mut) => mut.type === "attributes" && mut.attributeName === "class"
+          )
+        ) {
+          return;
+        }
+
+        syncPmClassNames();
+      });
+
+      syncPmClassNames();
+
+      observer.observe(innerRef.current, {
+        attributes: true,
+      });
+
+      return () => {
+        observer.disconnect();
+      };
+    }, []);
 
     const nodeProps = useMemo(
       () => ({
@@ -88,6 +131,28 @@ export const DocNodeView = memo(
       ? createElement(as, props, children)
       : createElement("div", props, children);
 
-    return nodeProps.decorations.reduce(wrapInDeco, element);
+    const resolvedDecorations = useMemo(() => {
+      if (!hideSelection && !focused) return decorations;
+
+      const result = [...decorations];
+      if (hideSelection) {
+        result.push(
+          Decoration.node(0, node.nodeSize, {
+            class: "ProseMirror-hideselection",
+          })
+        );
+      }
+      if (focused) {
+        result.push(
+          Decoration.node(0, node.nodeSize, {
+            class: "ProseMirror-focused",
+          })
+        );
+      }
+
+      return result;
+    }, [hideSelection, focused, decorations, node.nodeSize]);
+
+    return resolvedDecorations.reduce(wrapInDeco, element);
   })
 );
