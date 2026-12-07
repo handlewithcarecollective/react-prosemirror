@@ -12,7 +12,10 @@ import React, {
 } from "react";
 
 import { ChildDescriptionsContext } from "../../contexts/ChildDescriptionsContext.js";
+import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
+import { useIsEditorFocused } from "../../hooks/useIsEditorFocused.js";
 import { useNodeViewDescription } from "../../hooks/useNodeViewDescription.js";
+import { useRemoveHideSelectionOnSelectionChange } from "../../hooks/useRemoveHideSelectionOnSelectionChange.js";
 import { ChildNodeViews, wrapInDeco } from "../ChildNodeViews.js";
 
 export interface DocNodeViewProps extends Omit<HTMLProps<HTMLElement>, "as"> {
@@ -40,6 +43,13 @@ export const DocNodeView = memo(
     const innerRef = useRef<HTMLElement>(null);
     useImperativeHandle(ref, () => innerRef.current as HTMLElement);
     useImperativeHandle(setMount, () => innerRef.current as HTMLElement);
+
+    const isSelectionVisible = useEditorStateSelector(
+      (state) => state.selection.visible
+    );
+    const isEditorFocused = useIsEditorFocused();
+
+    useRemoveHideSelectionOnSelectionChange(isSelectionVisible);
 
     const nodeProps = useMemo(
       () => ({
@@ -88,6 +98,31 @@ export const DocNodeView = memo(
       ? createElement(as, props, children)
       : createElement("div", props, children);
 
-    return nodeProps.decorations.reduce(wrapInDeco, element);
+    const resolvedDecorations = useMemo(() => {
+      if (isSelectionVisible && !isEditorFocused) {
+        return decorations;
+      }
+
+      const result = [...decorations];
+
+      if (!isSelectionVisible) {
+        result.push(
+          Decoration.node(0, node.nodeSize, {
+            class: "ProseMirror-hideselection",
+          })
+        );
+      }
+      if (isEditorFocused) {
+        result.push(
+          Decoration.node(0, node.nodeSize, {
+            class: "ProseMirror-focused",
+          })
+        );
+      }
+
+      return result;
+    }, [decorations, isEditorFocused, isSelectionVisible, node.nodeSize]);
+
+    return resolvedDecorations.reduce(wrapInDeco, element);
   })
 );
