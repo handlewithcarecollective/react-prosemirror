@@ -4,6 +4,7 @@ import { Schema } from "prosemirror-model";
 import { EditorState, Transaction } from "prosemirror-state";
 import React, { useCallback, useState } from "react";
 import { flushSync } from "react-dom";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { reactKeys, reactKeysPluginKey } from "../../plugins/reactKeys.js";
 import { ProseMirror } from "../ProseMirror.js";
@@ -95,43 +96,37 @@ function measure() {
   return { created: createdCount, distinctAlive: alive.size };
 }
 
-describe("reactKeys memory retention", () => {
-  before(function () {
-    // window.gc requires Chrome launched with --js-flags=--expose-gc (set for
-    // the chrome capability in wdio.conf.ts). Firefox has no window.gc, so the
-    // retention assertion is Chrome-only.
-    if (typeof window.gc !== "function") {
-      this.skip();
-    }
-  });
+describe.skipIf(typeof window.gc !== "function")(
+  "reactKeys memory retention",
+  () => {
+    beforeEach(() => {
+      generations = [];
+      createdCount = 0;
+      live = null;
+    });
 
-  beforeEach(() => {
-    generations = [];
-    createdCount = 0;
-    live = null;
-  });
+    it("retains only O(1) plugin-state generations as the document grows", async () => {
+      render(<Harness />);
 
-  it("retains only O(1) plugin-state generations as the document grows", async () => {
-    render(<Harness />);
+      const GROW = 400;
+      await grow(GROW);
 
-    const GROW = 400;
-    await grow(GROW);
+      // Force a few full GCs so unreachable generations are actually collected
+      // before we count survivors (deref != undefined => still reachable).
+      for (let i = 0; i < 3; i++) {
+        window.gc!();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
 
-    // Force a few full GCs so unreachable generations are actually collected
-    // before we count survivors (deref != undefined => still reachable).
-    for (let i = 0; i < 3; i++) {
-      window.gc!();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+      const { created, distinctAlive } = measure();
 
-    const { created, distinctAlive } = measure();
+      // Sanity: the grow loop produced a generation per transaction.
+      expect(created).toBeGreaterThanOrEqual(GROW);
 
-    // Sanity: the grow loop produced a generation per transaction.
-    expect(created).toBeGreaterThanOrEqual(GROW);
-
-    // With the fix, stale generations are unreachable and get collected, leaving
-    // only the current one (~1). Without it, every generation is pinned by a node
-    // view's fiber, so ~`created` survive.
-    expect(distinctAlive).toBeLessThan(5);
-  });
-});
+      // With the fix, stale generations are unreachable and get collected, leaving
+      // only the current one (~1). Without it, every generation is pinned by a node
+      // view's fiber, so ~`created` survive.
+      expect(distinctAlive).toBeLessThan(5);
+    });
+  }
+);

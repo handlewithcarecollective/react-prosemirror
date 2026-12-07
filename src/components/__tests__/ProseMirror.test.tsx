@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 import { render, screen } from "@testing-library/react";
+import { userEvent } from "@vitest/browser/context";
 import { Schema } from "prosemirror-model";
 import { EditorState, Plugin } from "prosemirror-state";
 import {
@@ -15,6 +16,7 @@ import {
 } from "prosemirror-test-builder";
 import { EditorView } from "prosemirror-view";
 import React, { forwardRef, useEffect, useState } from "react";
+import { describe, expect, it } from "vitest";
 
 import { useEditorEffect } from "../../hooks/useEditorEffect.js";
 import { useStopEvent } from "../../hooks/useStopEvent.js";
@@ -45,19 +47,19 @@ describe("ProseMirror", () => {
 
     const editor = screen.getByTestId("editor");
     editor.focus();
-    await browser.keys("H");
-    await browser.keys("e");
-    await browser.keys("l");
-    await browser.keys("l");
-    await browser.keys("o");
-    await browser.keys(",");
-    await browser.keys(" ");
-    await browser.keys("w");
-    await browser.keys("o");
-    await browser.keys("r");
-    await browser.keys("l");
-    await browser.keys("d");
-    await browser.keys("!");
+    await userEvent.keyboard("H");
+    await userEvent.keyboard("e");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("o");
+    await userEvent.keyboard(",");
+    await userEvent.keyboard(" ");
+    await userEvent.keyboard("w");
+    await userEvent.keyboard("o");
+    await userEvent.keyboard("r");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("d");
+    await userEvent.keyboard("!");
 
     expect(editor.textContent).toBe("Hello, world!");
   });
@@ -93,19 +95,19 @@ describe("ProseMirror", () => {
 
     const editor = screen.getByTestId("editor");
     editor.focus();
-    await browser.keys("H");
-    await browser.keys("e");
-    await browser.keys("l");
-    await browser.keys("l");
-    await browser.keys("o");
-    await browser.keys(",");
-    await browser.keys(" ");
-    await browser.keys("w");
-    await browser.keys("o");
-    await browser.keys("r");
-    await browser.keys("l");
-    await browser.keys("d");
-    await browser.keys("!");
+    await userEvent.keyboard("H");
+    await userEvent.keyboard("e");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("o");
+    await userEvent.keyboard(",");
+    await userEvent.keyboard(" ");
+    await userEvent.keyboard("w");
+    await userEvent.keyboard("o");
+    await userEvent.keyboard("r");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("d");
+    await userEvent.keyboard("!");
 
     expect(outerEditorState.doc.textContent).toBe("Hello, world!");
   });
@@ -154,19 +156,19 @@ describe("ProseMirror", () => {
     const editor = screen.getByTestId("editor");
 
     editor.focus();
-    await browser.keys("H");
-    await browser.keys("e");
-    await browser.keys("l");
-    await browser.keys("l");
-    await browser.keys("o");
-    await browser.keys(",");
-    await browser.keys(" ");
-    await browser.keys("w");
-    await browser.keys("o");
-    await browser.keys("r");
-    await browser.keys("l");
-    await browser.keys("d");
-    await browser.keys("!");
+    await userEvent.keyboard("H");
+    await userEvent.keyboard("e");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("o");
+    await userEvent.keyboard(",");
+    await userEvent.keyboard(" ");
+    await userEvent.keyboard("w");
+    await userEvent.keyboard("o");
+    await userEvent.keyboard("r");
+    await userEvent.keyboard("l");
+    await userEvent.keyboard("d");
+    await userEvent.keyboard("!");
 
     expect(editor.textContent).toBe("Hello, world!");
     // Ensure that ProseMirror really rendered our Paragraph
@@ -299,7 +301,7 @@ describe("ProseMirror", () => {
     });
 
     const button = screen.getByText("Click me");
-    await $("#button").click();
+    await userEvent.click(button);
     expect(document.activeElement === button).toBeTruthy();
   });
 

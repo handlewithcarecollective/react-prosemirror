@@ -1,8 +1,10 @@
+import { userEvent } from "@vitest/browser/context";
 import { baseKeymap } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { TextSelection } from "prosemirror-state";
 import { br, doc, p, schema } from "prosemirror-test-builder";
 import { EditorView } from "prosemirror-view";
+import { describe, expect, it } from "vitest";
 
 import { beforeInputPlugin } from "../../plugins/beforeInputPlugin.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
@@ -17,7 +19,7 @@ describe("ProseMirror Mobile", () => {
     setCursorAtEnd(view);
     view.focus();
 
-    await browser.keys("Enter");
+    await userEvent.keyboard("{Enter}");
     expect(view.state.doc).toEqual(doc(p("Hello"), p()));
   });
 
@@ -30,7 +32,7 @@ describe("ProseMirror Mobile", () => {
     setCursorAtEnd(view);
     view.focus();
 
-    await browser.keys(["Shift", "Enter"]);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
     expect(view.state.doc).toEqual(doc(p("Hello", br())));
   });
 });

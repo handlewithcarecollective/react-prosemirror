@@ -29,6 +29,7 @@ import {
   EditorView,
 } from "prosemirror-view";
 import React, { HTMLAttributes, forwardRef, useEffect } from "react";
+import { describe, expect, it } from "vitest";
 
 import { widget } from "../../decorations/ReactWidgetType.js";
 import { useEditorEffect } from "../../hooks/useEditorEffect.js";

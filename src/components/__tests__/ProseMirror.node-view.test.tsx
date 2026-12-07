@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 import { act, screen } from "@testing-library/react";
+import { userEvent } from "@vitest/browser/context";
 import { Plugin } from "prosemirror-state";
 import { blockquote, br, doc, p, strong } from "prosemirror-test-builder";
 import {
@@ -9,6 +10,7 @@ import {
   ViewMutationRecord,
 } from "prosemirror-view";
 import React, { forwardRef, useEffect, useState } from "react";
+import { describe, expect, it } from "vitest";
 
 import { useEditorState } from "../../hooks/useEditorState.js";
 import { useStopEvent } from "../../hooks/useStopEvent.js";
@@ -477,9 +479,9 @@ describe("nodeViewComponents prop", () => {
 
     const input = screen.getByDisplayValue("input value");
     input.focus();
-    await browser.keys("z");
+    await userEvent.keyboard("z");
 
-    expect(await $(input).getValue()).toBe("input valuez");
+    expect((input as HTMLInputElement).value).toBe("input valuez");
   });
 });
 
@@ -904,8 +906,8 @@ describe("nodeViews prop", () => {
 
     const input = screen.getByDisplayValue("input value");
     input.focus();
-    await browser.keys("z");
+    await userEvent.keyboard("z");
 
-    expect(await $(input).getValue()).toBe("input valuez");
+    expect((input as HTMLInputElement).value).toBe("input valuez");
   });
 });
