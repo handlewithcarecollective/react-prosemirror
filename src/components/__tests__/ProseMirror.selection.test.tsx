@@ -19,6 +19,7 @@ import {
   ul,
 } from "prosemirror-test-builder";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
+import { describe, expect, it } from "vitest";
 
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
 

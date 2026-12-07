@@ -22,7 +22,7 @@ jobs:
 
       - uses: actions/setup-node@v3
         with:
-          node-version: 22.x
+          node-version: 26.x
 
       - name: Install corepack
         run: npm i -g corepack
@@ -60,7 +60,7 @@ jobs:
 
       - uses: actions/setup-node@v3
         with:
-          node-version: 22.x
+          node-version: 26.x
 
       - name: Check for version bump
         run: |
@@ -81,13 +81,16 @@ jobs:
 
       - uses: actions/setup-node@v3
         with:
-          node-version: 18.x
+          node-version: 26.x
 
       - name: Install corepack
         run: npm i -g corepack
 
       - name: Install dependencies
         run: yarn
+
+      - name: Install browsers
+        run: yarn playwright install --with-deps chromium firefox webkit
 
       - name: Test
         run: yarn test

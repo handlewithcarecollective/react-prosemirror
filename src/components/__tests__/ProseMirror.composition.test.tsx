@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
-import "@wdio/types";
+import { cdp } from "@vitest/browser/context";
 import { EditorState, Plugin, TextSelection } from "prosemirror-state";
 import { code, doc, em, p, schema, strong } from "prosemirror-test-builder";
 import {
@@ -10,26 +10,11 @@ import {
   __endComposition,
 } from "prosemirror-view";
 import React, { forwardRef } from "react";
+import { describe, expect, it } from "vitest";
 
 import { widget } from "../../decorations/ReactWidgetType.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
 import { WidgetViewComponentProps } from "../WidgetViewComponentProps.js";
-
-declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
-  namespace WebdriverIO {
-    interface Browser {
-      imeSetComposition(params: {
-        text: string;
-        selectionStart?: number;
-        selectionEnd?: number;
-        replacementStart?: number;
-        replacementEnd?: number;
-      }): Promise<void>;
-      imeInsertText(params: { text: string }): Promise<void>;
-    }
-  }
-}
 
 function wordDeco(state: EditorState) {
   const re = /\w+/g,
@@ -89,22 +74,22 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "a",
       selectionStart: 1,
       selectionEnd: 1,
     });
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "ab",
       selectionStart: 2,
       selectionEnd: 2,
     });
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "abc",
       selectionStart: 3,
       selectionEnd: 3,
     });
-    await browser.imeInsertText({ text: "abc" });
+    await cdp().send("Input.insertText", { text: "abc" });
 
     expect(pm.state.doc).toEqualNode(doc(p("abc")));
   });
@@ -114,19 +99,19 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "!",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "!?",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeInsertText({ text: "!?" });
+    await cdp().send("Input.insertText", { text: "!?" });
 
     expect(pm.state.doc).toEqualNode(doc(p("foo!?")));
   });
@@ -135,25 +120,25 @@ describe("EditorView composition", () => {
     const { view: pm } = tempEditor({ doc: doc(p("f<a>oo")) });
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "x",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "xy",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "xyz",
       selectionStart: 3,
       selectionEnd: 3,
     });
 
-    await browser.imeInsertText({ text: "xyz" });
+    await cdp().send("Input.insertText", { text: "xyz" });
 
     expect(pm.state.doc).toEqualNode(doc(p("fxyzoo")));
   });
@@ -170,25 +155,25 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "five",
       selectionStart: 4,
       selectionEnd: 4,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "seven",
       selectionStart: 5,
       selectionEnd: 5,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "zero",
       selectionStart: 4,
       selectionEnd: 4,
     });
 
-    await browser.imeInsertText({ text: "zero" });
+    await cdp().send("Input.insertText", { text: "zero" });
 
     expect(pm.state.doc).toEqualNode(doc(p("one zero three")));
   });
@@ -198,25 +183,25 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "o",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "oo",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "oow",
       selectionStart: 3,
       selectionEnd: 3,
     });
 
-    await browser.imeInsertText({ text: "oow" });
+    await cdp().send("Input.insertText", { text: "oow" });
 
     expect(pm.state.doc).toEqualNode(doc(p("one ", em("twooow"))));
   });
@@ -228,25 +213,25 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "o",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "oo",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "oow",
       selectionStart: 3,
       selectionEnd: 3,
     });
 
-    await browser.imeInsertText({ text: "oow" });
+    await cdp().send("Input.insertText", { text: "oow" });
 
     expect(pm.state.doc).toEqualNode(
       doc(p("one ", em("twooow", strong(" three"))))
@@ -260,25 +245,25 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "a",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "ab",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "abc",
       selectionStart: 3,
       selectionEnd: 3,
     });
 
-    await browser.imeInsertText({ text: "abc" });
+    await cdp().send("Input.insertText", { text: "abc" });
 
     expect(pm.state.doc).toEqualNode(doc(p(em("abc"))));
   });
@@ -291,25 +276,25 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "o",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "oo",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "oow",
       selectionStart: 3,
       selectionEnd: 3,
     });
 
-    await browser.imeInsertText({ text: "oow" });
+    await cdp().send("Input.insertText", { text: "oow" });
 
     expect(pm.state.doc).toEqualNode(
       doc(p("one ", em("two", code("oow"), strong(" three"))))
@@ -329,19 +314,19 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "h",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "hi",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeInsertText({ text: "hi" });
+    await cdp().send("Input.insertText", { text: "hi" });
 
     expect(pm.state.doc).toEqualNode(doc(p("foo hi")));
   });
@@ -354,30 +339,30 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "x",
       selectionStart: 1,
       selectionEnd: 1,
     });
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "xy",
       selectionStart: 2,
       selectionEnd: 2,
     });
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "xy.",
       selectionStart: 3,
       selectionEnd: 3,
     });
 
-    await browser.imeInsertText({
+    await cdp().send("Input.insertText", {
       text: "xy.",
     });
 
     expect(pm.state.doc).toEqualNode(doc(p("onexy. two")));
   });
 
-  // TODO: Figure out how to properly represent this with wdio/Input.imeSetComposition
+  // TODO: Figure out how to properly represent this with CDP Input.imeSetComposition
   // eslint-disable-next-line jest/no-disabled-tests
   it.skip("can handle compositions spanning multiple nodes", async () => {
     const { view: pm } = tempEditor({
@@ -387,7 +372,7 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "one twoa",
       selectionStart: 8,
       selectionEnd: 8,
@@ -397,37 +382,37 @@ describe("EditorView composition", () => {
       // replacementEnd: 0,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "one twoab",
       selectionStart: 9,
       selectionEnd: 9,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "one twoabc",
       selectionStart: 10,
       selectionEnd: 10,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "xone twoabc",
       selectionStart: 0,
       selectionEnd: 0,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "xyone twoabc",
       selectionStart: 0,
       selectionEnd: 0,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "xyzone twoabc",
       selectionStart: 0,
       selectionEnd: 0,
     });
 
-    await browser.imeInsertText({
+    await cdp().send("Input.insertText", {
       text: "xyzone twoabc",
     });
 
@@ -442,19 +427,19 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "a",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "ab",
       selectionStart: 2,
       selectionEnd: 2,
     });
 
-    await browser.imeInsertText({
+    await cdp().send("Input.insertText", {
       text: "ab",
     });
 
@@ -469,7 +454,7 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "x",
       selectionStart: 1,
       selectionEnd: 1,
@@ -486,7 +471,7 @@ describe("EditorView composition", () => {
   //   });
   //   pm.focus();
 
-  //   await browser.imeSetComposition({
+  //   await cdp().send("Input.imeSetComposition", {
   //     text: "x",
   //     selectionStart: 1,
   //     selectionEnd: 1,
@@ -517,20 +502,20 @@ describe("EditorView composition", () => {
 
   //   pm.focus();
 
-  //   await browser.imeSetComposition({
+  //   await cdp().send("Input.imeSetComposition", {
   //     text: "x",
   //     selectionStart: 1,
   //     selectionEnd: 1,
   //   });
 
-  //   await browser.imeSetComposition({
+  //   await cdp().send("Input.imeSetComposition", {
   //     text: "xy",
   //     selectionStart: 2,
   //     selectionEnd: 2,
   //   });
   //   pm.dispatch(pm.state.tr.insertText("!", 2, 3));
 
-  //   await browser.imeSetComposition({
+  //   await cdp().send("Input.imeSetComposition", {
   //     text: "xyz",
   //     selectionStart: 3,
   //     selectionEnd: 3,
@@ -573,25 +558,25 @@ describe("EditorView composition", () => {
 
     pm.focus();
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "A",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "B",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeSetComposition({
+    await cdp().send("Input.imeSetComposition", {
       text: "C",
       selectionStart: 1,
       selectionEnd: 1,
     });
 
-    await browser.imeInsertText({ text: "C" });
+    await cdp().send("Input.insertText", { text: "C" });
 
     expect(pm.state.doc).toEqualNode(doc(p("one C five")));
   });

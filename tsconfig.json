@@ -33,6 +33,6 @@
     "incremental": true,
     /* "Classic" React JSX pragma */
     "jsx": "react",
-    "types": ["node", "@wdio/globals/types", "@wdio/mocha-framework", "jest"]
+    "types": ["node", "jest", "@vitest/browser/providers/playwright"]
   }
 }

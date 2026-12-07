@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { render } from "@testing-library/react";
-import { MatcherFunction, expect } from "expect";
 import { Node } from "prosemirror-model";
 import { EditorState, Selection, TextSelection } from "prosemirror-state";
 import { doc, eq, p, schema } from "prosemirror-test-builder";
 import { EditorView, EditorView as EditorViewT } from "prosemirror-view";
 import React from "react";
+import { expect } from "vitest";
 
 import { Props, ProseMirror } from "../components/ProseMirror.js";
 import { ProseMirrorDoc } from "../components/ProseMirrorDoc.js";
@@ -13,8 +13,8 @@ import { DOMNode } from "../dom.js";
 import { useEditorEffect } from "../hooks/useEditorEffect.js";
 import { reactKeys } from "../plugins/reactKeys.js";
 
-const toEqualNode: MatcherFunction<[actual: unknown, expect: unknown]> =
-  function (actual, expected) {
+expect.extend({
+  toEqualNode(actual, expected) {
     if (!(actual instanceof Node && expected instanceof Node)) {
       throw new Error("Must be comparing nodes");
     }
@@ -29,16 +29,12 @@ const toEqualNode: MatcherFunction<[actual: unknown, expect: unknown]> =
         }to equal ${this.utils.printExpected(expected)}`,
       pass,
     };
-  };
+  },
+});
 
-expect.extend({ toEqualNode });
-
-declare module "expect-webdriverio" {
-  interface AsymmetricMatchers {
-    toEqualNode(actual: Node): void;
-  }
-  interface Matchers<R, T> {
-    toEqualNode(actual: Node): R;
+declare module "@vitest/expect" {
+  interface Assertion<T = any> {
+    toEqualNode(expected: Node): T;
   }
 }
 

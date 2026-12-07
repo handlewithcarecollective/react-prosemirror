@@ -24,6 +24,9 @@ node_modules
 .eslintcache
 tsconfig.buildinfo
 
+# Failure screenshots taken by the browser test runner
+src/components/__tests__/__screenshots__/
+
 # direnv/devenv config and cache
 local.envrc
 .direnv

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 import { screen } from "@testing-library/react";
+import { userEvent } from "@vitest/browser/context";
 import { EditorState, TextSelection } from "prosemirror-state";
 import {
   a,
@@ -12,7 +13,7 @@ import {
   strong,
 } from "prosemirror-test-builder";
 import { Step } from "prosemirror-transform";
-import { Key } from "webdriverio";
+import { describe, expect, it } from "vitest";
 
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
 
@@ -21,7 +22,7 @@ describe("DOM change", () => {
     const { view } = tempEditor({ doc: doc(p("he<a>llo")) });
 
     view.focus();
-    await browser.keys([Key.Shift, "l"]);
+    await userEvent.keyboard("L");
 
     expect(view.state.doc).toEqualNode(doc(p("heLllo")));
   });
@@ -30,8 +31,8 @@ describe("DOM change", () => {
     const { view } = tempEditor({ doc: doc(p("hell<a>o")) });
 
     view.focus();
-    await browser.keys(Key.Backspace);
-    await browser.keys(Key.Backspace);
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard("{Backspace}");
 
     expect(view.state.doc).toEqualNode(doc(p("heo")));
   });
@@ -42,7 +43,7 @@ describe("DOM change", () => {
       view.state.tr.addStoredMark(view.state.schema.marks.em!.create())
     );
     view.focus();
-    await browser.keys("o");
+    await userEvent.keyboard("o");
 
     expect(view.state.doc).toEqualNode(doc(p("hello", em("o"))));
   });
@@ -50,9 +51,9 @@ describe("DOM change", () => {
   it("support inserting repeated text", async () => {
     const { view } = tempEditor({ doc: doc(p("hello")) });
     view.focus();
-    await browser.keys("h");
-    await browser.keys("e");
-    await browser.keys("l");
+    await userEvent.keyboard("h");
+    await userEvent.keyboard("e");
+    await userEvent.keyboard("l");
 
     expect(view.state.doc).toEqualNode(doc(p("helhello")));
   });
@@ -68,7 +69,7 @@ describe("DOM change", () => {
     });
 
     view.focus();
-    await browser.keys(Key.Enter);
+    await userEvent.keyboard("{Enter}");
 
     expect(enterPressed).toBeTruthy();
   });
@@ -85,7 +86,7 @@ describe("DOM change", () => {
     });
 
     view.focus();
-    await browser.keys(Key.Backspace);
+    await userEvent.keyboard("{Backspace}");
 
     expect(backspacePressed).toBeTruthy();
   });
@@ -93,7 +94,7 @@ describe("DOM change", () => {
   it("correctly adjusts the selection", async () => {
     const { view } = tempEditor({ doc: doc(p("abc<a>")) });
     view.focus();
-    await browser.keys("d");
+    await userEvent.keyboard("d");
 
     expect(view.state.doc).toEqualNode(doc(p("abcd")));
     expect(view.state.selection.anchor).toBe(5);
@@ -126,7 +127,7 @@ describe("DOM change", () => {
     });
 
     view.focus();
-    await browser.keys("j");
+    await userEvent.keyboard("j");
 
     expect(view.state.doc).toEqualNode(doc(p("fojo")));
     expect(mutated).toBeFalsy();
@@ -136,7 +137,7 @@ describe("DOM change", () => {
   it("understands text typed into an empty paragraph", async () => {
     const { view } = tempEditor({ doc: doc(p("<a>")) });
     view.focus();
-    await browser.keys("i");
+    await userEvent.keyboard("i");
 
     expect(view.state.doc).toEqualNode(doc(p("i")));
   });
@@ -150,7 +151,7 @@ describe("DOM change", () => {
       },
     });
     view.focus();
-    await browser.keys("i");
+    await userEvent.keyboard("i");
     expect(view.dom.textContent).toBe("foo");
   });
 
@@ -159,7 +160,7 @@ describe("DOM change", () => {
 
     view.dispatchEvent({ type: "input" } as Event);
     view.focus();
-    await browser.keys("x");
+    await userEvent.keyboard("x");
 
     view.updateState(EditorState.create({ doc: doc(p("uvw")) }));
     expect(view.state.doc).toEqualNode(doc(p("uvw")));
@@ -169,7 +170,7 @@ describe("DOM change", () => {
     const { view } = tempEditor({ doc: doc(p("one", em("x<a>"))) });
 
     view.focus();
-    await browser.keys(Key.Backspace);
+    await userEvent.keyboard("{Backspace}");
     view.dispatchEvent({ type: "input" } as Event);
     view.dispatch(view.state.tr.insertText("y"));
 
@@ -179,9 +180,9 @@ describe("DOM change", () => {
   it("works when a node's contentDOM is deleted", async () => {
     const { view } = tempEditor({ doc: doc(p("one"), pre("two<a>")) });
     view.focus();
-    await browser.keys(Key.Backspace);
-    await browser.keys(Key.Backspace);
-    await browser.keys(Key.Backspace);
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard("{Backspace}");
     view.dispatchEvent({ type: "input" } as Event);
     expect(view.state.doc).toEqualNode(doc(p("one"), pre()));
     expect(view.state.selection.head).toBe(6);
@@ -194,7 +195,7 @@ describe("DOM change", () => {
     const bar = await screen.findByText("bar");
     const foo = await screen.findByText("foo");
     view.focus();
-    await browser.keys("r");
+    await userEvent.keyboard("r");
 
     expect(view.state.doc).toEqualNode(
       doc(p("froo", em("bar"), strong("baz")))
@@ -212,7 +213,7 @@ describe("DOM change", () => {
     const bar = await screen.findByText("bar");
     const foo = await screen.findByText("foo");
     view.focus();
-    await browser.keys("a");
+    await userEvent.keyboard("a");
 
     expect(view.state.doc).toEqualNode(
       doc(p("foo", em("baar"), strong("baz")))
@@ -236,7 +237,7 @@ describe("DOM change", () => {
       doc: doc(p(strong(a("foo<a>"), "bar"))),
     });
     view.focus();
-    await browser.keys("xy");
+    await userEvent.keyboard("xy");
 
     expect(view.state.doc).toEqualNode(doc(p(strong(a("foo"), "xybar"))));
   });
@@ -246,7 +247,7 @@ describe("DOM change", () => {
       doc: doc(p(a(strong("foo<a>"), "bar"))),
     });
     view.focus();
-    await browser.keys("q");
+    await userEvent.keyboard("q");
 
     expect(view.state.doc).toEqualNode(doc(p(a(strong("fooq"), "bar"))));
     const found = screen.queryByText("\ufeffq");
@@ -266,7 +267,7 @@ describe("DOM change", () => {
     (view as any).input.lastKeyCode = 8;
     (view as any).input.lastKeyCodeTime = Date.now();
     view.focus();
-    await browser.keys(Key.Backspace);
+    await userEvent.keyboard("{Backspace}");
 
     expect(steps!).toHaveLength(1);
     expect((steps![0] as any).from).toBe(3);
@@ -284,7 +285,7 @@ describe("DOM change", () => {
     });
 
     view.focus();
-    await browser.keys("t");
+    await userEvent.keyboard("t");
     expect(steps!).toHaveLength(1);
     expect((steps![0] as any).from).toBe(5);
     expect((steps![0] as any).to).toBe(8);
@@ -294,7 +295,7 @@ describe("DOM change", () => {
       view.state.tr.setSelection(TextSelection.create(view.state.doc, 7, 12))
     );
     view.focus();
-    await browser.keys("e");
+    await userEvent.keyboard("e");
 
     expect(steps!).toHaveLength(1);
     expect((steps![0] as any).from).toBe(7);

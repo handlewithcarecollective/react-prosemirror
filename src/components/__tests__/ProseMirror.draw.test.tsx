@@ -13,6 +13,7 @@ import {
   strong,
 } from "prosemirror-test-builder";
 import React, { forwardRef } from "react";
+import { describe, expect, it } from "vitest";
 
 import { browser } from "../../browser.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
