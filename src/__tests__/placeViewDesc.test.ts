@@ -42,6 +42,32 @@ describe("placeViewDesc", () => {
     expect(list).toEqual([desc]);
   });
 
+  it("doesn't scan the list for a desc it has never placed", () => {
+    const list: ViewDesc[] = [];
+    for (let pos = 0; pos < 100; pos += 10) {
+      placeViewDesc(list, fakeDesc({ current: pos }));
+    }
+    const indexOf = jest.fn(list.indexOf.bind(list));
+    list.indexOf = indexOf;
+    placeViewDesc(list, fakeDesc({ current: 100 }));
+    expect(indexOf).not.toHaveBeenCalled();
+    expect(list).toHaveLength(11);
+  });
+
+  it("finds a desc whose siblings shifted it far from its last index", () => {
+    const list: ViewDesc[] = [];
+    const descs = [10, 20, 30].map((pos) => fakeDesc({ current: pos }));
+    for (const desc of descs) placeViewDesc(list, desc);
+
+    // Five new siblings go in before all of them, more than the hint
+    // looks around.
+    for (let pos = 0; pos < 5; pos++) {
+      placeViewDesc(list, fakeDesc({ current: pos }));
+    }
+    placeViewDesc(list, descs[2]!);
+    expect(positions(list)).toEqual([0, 1, 2, 3, 4, 10, 20, 30]);
+  });
+
   it("inserts a new desc in its sorted place", () => {
     const list: ViewDesc[] = [];
     for (const pos of [0, 10, 30, 40]) {
