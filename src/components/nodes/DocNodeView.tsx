@@ -3,19 +3,43 @@ import { Decoration, DecorationSource } from "prosemirror-view";
 import React, {
   ElementType,
   HTMLProps,
+  cloneElement,
   createElement,
   forwardRef,
   memo,
-  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
-  useState,
 } from "react";
 
 import { ChildDescriptionsContext } from "../../contexts/ChildDescriptionsContext.js";
+import { useClientLayoutEffect } from "../../hooks/useClientLayoutEffect.js";
 import { useNodeViewDescription } from "../../hooks/useNodeViewDescription.js";
 import { ChildNodeViews, wrapInDeco } from "../ChildNodeViews.js";
+
+function useDocElementClassNames(
+  domRef: React.RefObject<HTMLElement>,
+  classNames: readonly string[] | undefined
+) {
+  const appliedClassNames = useRef<readonly string[]>([]);
+
+  useClientLayoutEffect(() => {
+    const dom = domRef.current;
+    if (!dom) return;
+
+    const previous = appliedClassNames.current;
+    const next = classNames ?? [];
+
+    for (const className of previous) {
+      if (!next.includes(className)) dom.classList.remove(className);
+    }
+    for (const className of next) {
+      if (!dom.classList.contains(className)) dom.classList.add(className);
+    }
+
+    appliedClassNames.current = next;
+  });
+}
 
 export interface DocNodeViewProps extends Omit<HTMLProps<HTMLElement>, "as"> {
   as?: ElementType;
@@ -42,47 +66,6 @@ export const DocNodeView = memo(
     const innerRef = useRef<HTMLElement>(null);
     useImperativeHandle(ref, () => innerRef.current as HTMLElement);
     useImperativeHandle(setMount, () => innerRef.current as HTMLElement);
-
-    const [hideSelection, setHideSelection] = useState(false);
-    const [focused, setFocused] = useState(false);
-
-    // Persist ProseMirror-hideselection and ProseMirror-focused
-    // in React state so that they don't get blown away by re-renders
-    // that update the className prop
-    useEffect(() => {
-      if (!innerRef.current) return;
-
-      function syncPmClassNames() {
-        if (!innerRef.current) return;
-        setHideSelection(
-          innerRef.current.classList.contains("ProseMirror-hideselection")
-        );
-        setFocused(innerRef.current.classList.contains("ProseMirror-focused"));
-      }
-
-      const observer = new MutationObserver((mutations) => {
-        if (!innerRef.current) return;
-        if (
-          !mutations.some(
-            (mut) => mut.type === "attributes" && mut.attributeName === "class"
-          )
-        ) {
-          return;
-        }
-
-        syncPmClassNames();
-      });
-
-      syncPmClassNames();
-
-      observer.observe(innerRef.current, {
-        attributes: true,
-      });
-
-      return () => {
-        observer.disconnect();
-      };
-    }, []);
 
     const nodeProps = useMemo(
       () => ({
@@ -131,28 +114,13 @@ export const DocNodeView = memo(
       ? createElement(as, props, children)
       : createElement("div", props, children);
 
-    const resolvedDecorations = useMemo(() => {
-      if (!hideSelection && !focused) return decorations;
+    const decorated = decorations.reduce(wrapInDeco, element) as JSX.Element;
+    const classNames = (decorated.props.className as string | undefined)
+      ?.split(" ")
+      ?.filter(Boolean);
 
-      const result = [...decorations];
-      if (hideSelection) {
-        result.push(
-          Decoration.node(0, node.nodeSize, {
-            class: "ProseMirror-hideselection",
-          })
-        );
-      }
-      if (focused) {
-        result.push(
-          Decoration.node(0, node.nodeSize, {
-            class: "ProseMirror-focused",
-          })
-        );
-      }
+    useDocElementClassNames(innerRef, classNames);
 
-      return result;
-    }, [hideSelection, focused, decorations, node.nodeSize]);
-
-    return resolvedDecorations.reduce(wrapInDeco, element);
+    return cloneElement(decorated, { className: undefined });
   })
 );
