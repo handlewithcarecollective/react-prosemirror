@@ -57,6 +57,66 @@ export function sortViewDescs(a: ViewDesc, b: ViewDesc) {
   return 0;
 }
 
+// The index each desc was last placed at in its siblings list, so that
+// finding it again is usually a lookup rather than an indexOf.
+const placedIndexHints = new WeakMap<ViewDesc, number>();
+
+function indexOfViewDesc(list: ViewDesc[], desc: ViewDesc) {
+  const hint = placedIndexHints.get(desc);
+  if (hint !== undefined) {
+    // Siblings before it may have been added or removed since, so look
+    // a little either side of where it was.
+    for (let d = 0; d <= 2; d++) {
+      if (list[hint - d] === desc) return hint - d;
+      if (list[hint + d] === desc) return hint + d;
+    }
+  }
+  return list.indexOf(desc);
+}
+
+function inOrderAt(list: ViewDesc[], i: number) {
+  return (
+    (i === 0 || sortViewDescs(list[i - 1]!, list[i]!) <= 0) &&
+    (i === list.length - 1 || sortViewDescs(list[i]!, list[i + 1]!) <= 0)
+  );
+}
+
+/**
+ * Add `desc` to `list` if it isn't there yet, and move it to its sorted
+ * place among the others.
+ *
+ * Every node view places itself among its siblings when it mounts and
+ * after each render. Sorting the whole list each time made mounting N
+ * siblings cost O(N²) comparisons. Since the rest of the list is
+ * normally already sorted, checking `desc` against its two neighbors is
+ * enough, and when it's out of place a binary search finds where it
+ * goes.
+ *
+ * This only guarantees that `desc` is in order with its neighbors. When
+ * several siblings move without rerendering, the parent's own sort of
+ * its children (in useNodeViewDescription) puts the rest in order.
+ */
+export function placeViewDesc(list: ViewDesc[], desc: ViewDesc) {
+  let i = indexOfViewDesc(list, desc);
+  if (i < 0) {
+    list.push(desc);
+    i = list.length - 1;
+  }
+  if (!inOrderAt(list, i)) {
+    list.splice(i, 1);
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sortViewDescs(list[mid]!, desc) <= 0) lo = mid + 1;
+      else hi = mid;
+    }
+    list.splice(lo, 0, desc);
+    i = lo;
+  }
+  placedIndexHints.set(desc, i);
+}
+
 const NOT_DIRTY = 0,
   CHILD_DIRTY = 1,
   CONTENT_DIRTY = 2,
