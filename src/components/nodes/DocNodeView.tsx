@@ -3,7 +3,6 @@ import { Decoration, DecorationSource } from "prosemirror-view";
 import React, {
   ElementType,
   HTMLProps,
-  cloneElement,
   createElement,
   forwardRef,
   memo,
@@ -13,33 +12,11 @@ import React, {
 } from "react";
 
 import { ChildDescriptionsContext } from "../../contexts/ChildDescriptionsContext.js";
-import { useClientLayoutEffect } from "../../hooks/useClientLayoutEffect.js";
+import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
+import { useIsEditorFocused } from "../../hooks/useIsEditorFocused.js";
 import { useNodeViewDescription } from "../../hooks/useNodeViewDescription.js";
+import { useRemoveHideSelectionOnSelectionChange } from "../../hooks/useRemoveHideSelectionOnSelectionChange.js";
 import { ChildNodeViews, wrapInDeco } from "../ChildNodeViews.js";
-
-function useDocElementClassNames(
-  domRef: React.RefObject<HTMLElement>,
-  classNames: readonly string[] | undefined
-) {
-  const appliedClassNames = useRef<readonly string[]>([]);
-
-  useClientLayoutEffect(() => {
-    const dom = domRef.current;
-    if (!dom) return;
-
-    const previous = appliedClassNames.current;
-    const next = classNames ?? [];
-
-    for (const className of previous) {
-      if (!next.includes(className)) dom.classList.remove(className);
-    }
-    for (const className of next) {
-      if (!dom.classList.contains(className)) dom.classList.add(className);
-    }
-
-    appliedClassNames.current = next;
-  });
-}
 
 export interface DocNodeViewProps extends Omit<HTMLProps<HTMLElement>, "as"> {
   as?: ElementType;
@@ -66,6 +43,13 @@ export const DocNodeView = memo(
     const innerRef = useRef<HTMLElement>(null);
     useImperativeHandle(ref, () => innerRef.current as HTMLElement);
     useImperativeHandle(setMount, () => innerRef.current as HTMLElement);
+
+    const isSelectionVisible = useEditorStateSelector(
+      (state) => state.selection.visible
+    );
+    const isEditorFocused = useIsEditorFocused();
+
+    useRemoveHideSelectionOnSelectionChange(isSelectionVisible);
 
     const nodeProps = useMemo(
       () => ({
@@ -114,13 +98,31 @@ export const DocNodeView = memo(
       ? createElement(as, props, children)
       : createElement("div", props, children);
 
-    const decorated = decorations.reduce(wrapInDeco, element) as JSX.Element;
-    const classNames = (decorated.props.className as string | undefined)
-      ?.split(" ")
-      ?.filter(Boolean);
+    const resolvedDecorations = useMemo(() => {
+      if (isSelectionVisible && !isEditorFocused) {
+        return decorations;
+      }
 
-    useDocElementClassNames(innerRef, classNames);
+      const result = [...decorations];
 
-    return cloneElement(decorated, { className: undefined });
+      if (!isSelectionVisible) {
+        result.push(
+          Decoration.node(0, node.nodeSize, {
+            class: "ProseMirror-hideselection",
+          })
+        );
+      }
+      if (isEditorFocused) {
+        result.push(
+          Decoration.node(0, node.nodeSize, {
+            class: "ProseMirror-focused",
+          })
+        );
+      }
+
+      return result;
+    }, [decorations, isEditorFocused, isSelectionVisible, node.nodeSize]);
+
+    return resolvedDecorations.reduce(wrapInDeco, element);
   })
 );
