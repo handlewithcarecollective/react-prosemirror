@@ -63,13 +63,15 @@ const placedIndexHints = new WeakMap<ViewDesc, number>();
 
 function indexOfViewDesc(list: ViewDesc[], desc: ViewDesc) {
   const hint = placedIndexHints.get(desc);
-  if (hint !== undefined) {
-    // Siblings before it may have been added or removed since, so look
-    // a little either side of where it was.
-    for (let d = 0; d <= 2; d++) {
-      if (list[hint - d] === desc) return hint - d;
-      if (list[hint + d] === desc) return hint + d;
-    }
+  // Node and mark view descs are only ever added to a siblings list by
+  // placeViewDesc, which gives them a hint. A desc without one is new,
+  // and isn't in the list, so there's no need to scan for it.
+  if (hint === undefined) return -1;
+  // Siblings before it may have been added or removed since, so look
+  // a little either side of where it was.
+  for (let d = 0; d <= 2; d++) {
+    if (list[hint - d] === desc) return hint - d;
+    if (list[hint + d] === desc) return hint + d;
   }
   return list.indexOf(desc);
 }
@@ -92,9 +94,14 @@ function inOrderAt(list: ViewDesc[], i: number) {
  * enough, and when it's out of place a binary search finds where it
  * goes.
  *
+ * A desc this has never placed is taken to be new and is pushed without
+ * scanning the list for it. So a desc must only ever be added to a
+ * siblings list through placeViewDesc, or it can end up there twice.
+ *
  * This only guarantees that `desc` is in order with its neighbors. When
  * several siblings move without rerendering, the parent's own sort of
- * its children (in useNodeViewDescription) puts the rest in order.
+ * its children (in useNodeViewDescription and useMarkViewDescription)
+ * puts the rest in order.
  */
 export function placeViewDesc(list: ViewDesc[], desc: ViewDesc) {
   let i = indexOfViewDesc(list, desc);
