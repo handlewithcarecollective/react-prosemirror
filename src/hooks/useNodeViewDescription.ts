@@ -114,10 +114,10 @@ export function useNodeViewDescription(
       return false;
     }
 
-    const { node, decorations, innerDecorations } = props;
+    const { node, decorations, innerDecorations, getPos } = props;
     return (
       viewDesc.matchesNode(node, decorations, innerDecorations) ||
-      viewDesc.update(node, decorations, innerDecorations, view, props.getPos())
+      viewDesc.update(node, decorations, innerDecorations, view, getPos())
     );
   });
 

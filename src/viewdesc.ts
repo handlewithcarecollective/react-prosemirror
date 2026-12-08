@@ -799,7 +799,6 @@ export class NodeViewDesc extends ViewDesc {
     this.damage = Damage.None;
   }
 
-  // TODO ok this doesnt match?
   updateOuterDeco(outerDeco: readonly Decoration[]) {
     this.outerDeco = outerDeco;
   }

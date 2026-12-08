@@ -110,8 +110,6 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
 
   declare domObserver: DOMObserver;
 
-  declare domSelectionRange: () => DOMSelectionRange;
-
   declare domSel: DOMSelState;
 
   declare domSelection: () => DOMSelection | null;
@@ -143,7 +141,7 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
       this.domObserver.stop();
       this.domObserver.queue = [];
       this.domObserver.start = () => {
-        // this.domObserver is not nullable but we can override it's start to do nothing
+        // this.domObserver is not nullable but we can override its start to do nothing
       };
       this.domSel.destroy();
       const originalOnSelectionChange = this.domSel.onSelectionChange;
