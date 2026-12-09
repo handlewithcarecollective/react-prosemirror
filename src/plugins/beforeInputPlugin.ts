@@ -286,7 +286,15 @@ export function beforeInputPlugin() {
           return false;
         },
         beforeinput(view, event) {
-          if (event.inputType !== "insertFromComposition") {
+          if (
+            // We handle both insertFromComposition and deleteContentBackward after
+            // input events instead of in beforeinput, so we don't preventDefault
+            // on them (for deleteContentBackward, this is because on Android Chrome,
+            // preventDefault doesn't work in some cases)
+            !["insertFromComposition", "deleteContentBackward"].includes(
+              event.inputType
+            )
+          ) {
             event.preventDefault();
           }
           switch (event.inputType) {
@@ -370,14 +378,13 @@ export function beforeInputPlugin() {
             case "deleteContentForward":
             case "deleteContent": {
               const targetRanges = event.getTargetRanges();
-              const { tr } = view.state;
+              const { tr, doc } = view.state;
               for (const range of targetRanges) {
                 const start = view.posAtDOM(
                   range.startContainer,
                   range.startOffset
                 );
                 const end = view.posAtDOM(range.endContainer, range.endOffset);
-                const { doc } = view.state;
 
                 const marks = doc.resolve(start).marksAcross(doc.resolve(end));
 
@@ -387,7 +394,27 @@ export function beforeInputPlugin() {
                   tr.ensureMarks(marks);
                 }
               }
-              view.dispatch(tr);
+
+              // On Android a `deleteContentBackward` event for a selection may not actually be cancelable,
+              // so we have to wait for the `input` event to fire and then update our state to match the DOM
+              if (event.inputType === "deleteContentBackward") {
+                view.dom.addEventListener(
+                  "input",
+                  (inputEvent) => {
+                    if (
+                      !view.state.doc.eq(doc) ||
+                      inputEvent.inputType !== "deleteContentBackward"
+                    ) {
+                      return;
+                    }
+
+                    view.dispatch(tr);
+                  },
+                  { once: true }
+                );
+              } else {
+                view.dispatch(tr);
+              }
               break;
             }
             default: {
