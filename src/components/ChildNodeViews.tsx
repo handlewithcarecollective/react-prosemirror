@@ -361,7 +361,7 @@ export const ChildNodeViews = memo(function ChildNodeViews({
       children: childrenByKey,
       offsets: offsetsByKey,
     };
-  }, []);
+  });
 
   if (!node) return null;
 
@@ -376,11 +376,30 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   iterDeco(
     node,
     innerDecorations,
-    (widget, isNative, offset, index) => {
+    (widget, isNative, offset, index, insideNode) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const widgetMarks = ((widget as any).type.spec.marks as Mark[]) ?? [];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const key = (widget as any).type.spec.key;
+      let key: string = (widget as any).type.spec.key;
+      if (!key) {
+        if (!isNative) {
+          // eslint-disable-next-line no-console
+          console.warn(
+            `Widget at offset ${offset} in its parent doesn't have a key specified. React ProseMirror will generate a key partially based on this widget’s index into its parent’s children. This can cause issues if there are multiple adjacent widgets.`,
+            widget
+          );
+        }
+        // Widgets at the same position are reported consecutively,
+        // with index = (index of the following node) + (number of
+        // widgets already reported at this position). Base the key
+        // on the key of the node that starts at this position, if
+        // there is one, so that it survives changes earlier in the
+        // parent.
+        const nodeKey = insideNode
+          ? undefined
+          : parentKeyNode.children[index - widgetChildren.length]?.key;
+        key = `${nodeKey}-${index}`;
+      }
       const child: ChildWidget | ChildNativeWidget = isNative
         ? {
             type: "native-widget",

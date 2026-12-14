@@ -89,7 +89,7 @@ export const NodeView = memo(function NodeView({
     if (wasFrozen && !props.keyNode.frozen) forceRemount();
   }, [forceRemount, props.keyNode.frozen]);
 
-  return renderRef.current;
+  return render;
 });
 
 export const NodeKeyContext = createContext<string>(null as unknown as string);

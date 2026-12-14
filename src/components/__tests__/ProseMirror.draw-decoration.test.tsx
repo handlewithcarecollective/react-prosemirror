@@ -28,7 +28,12 @@ import {
   DecorationSource,
   EditorView,
 } from "prosemirror-view";
-import React, { HTMLAttributes, forwardRef, useEffect } from "react";
+import React, {
+  HTMLAttributes,
+  forwardRef,
+  useEffect,
+  useLayoutEffect,
+} from "react";
 import { describe, expect, it } from "vitest";
 
 import { widget } from "../../decorations/ReactWidgetType.js";
@@ -99,8 +104,8 @@ describe("Decoration drawing", () => {
       plugins: [decoPlugin(["2-5-foo"])],
     });
     const found = view.dom.querySelector(".foo")!;
-    await expect(found).not.toBeNull();
-    await expect(found.textContent).toBe("oob");
+    expect(found).not.toBeNull();
+    expect(found.textContent).toBe("oob");
   });
 
   it("draws wrapping decorations", async () => {
@@ -731,7 +736,9 @@ describe("Decoration drawing", () => {
               HTMLButtonElement,
               WidgetViewComponentProps<HTMLAttributes<HTMLButtonElement>>
             >(function Widget({ widget, getPos, ...props }, ref) {
-              expect(getPos()).toBe(3);
+              useLayoutEffect(() => {
+                expect(getPos()).toBe(3);
+              });
               return (
                 <button ref={ref} {...props}>
                   ω
