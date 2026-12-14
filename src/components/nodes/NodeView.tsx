@@ -17,7 +17,7 @@ import React, {
 
 import { NodeViewContext } from "../../contexts/NodeViewContext.js";
 import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
-import { reactKeysPluginKey } from "../../plugins/reactKeys.js";
+import { KeyNode, reactKeysPluginKey } from "../../plugins/reactKeys.js";
 
 import { DefaultNodeView } from "./DefaultNodeView.js";
 import { NodeViewComponentProps } from "./NodeViewComponentProps.js";
@@ -26,6 +26,7 @@ import { ReactNodeView } from "./ReactNodeView.js";
 
 type Props = {
   node: Node;
+  keyNode: KeyNode;
   getPos: () => number;
   outerDeco: readonly Decoration[];
   innerDeco: DecorationSource;
@@ -37,9 +38,16 @@ export const NodeView = memo(function NodeView({
   ...props
 }: Props) {
   const renderRef = useRef<JSX.Element | null>(null);
-  const frozen = useEditorStateSelector(
-    (state) => reactKeysPluginKey.getState(state)?.freezeFrom === props.getPos()
-  );
+  const frozen = useEditorStateSelector((state) => {
+    const reactKeysState = reactKeysPluginKey.getState(state);
+
+    return (
+      reactKeysState?.freezeFrom != null &&
+      reactKeysState?.keyToPos.get(props.keyNode.key) ===
+        reactKeysState.freezeFrom
+    );
+  });
+
   const { components, constructors } = useContext(NodeViewContext);
 
   const committedFrozenRef = useRef(false);
@@ -74,9 +82,9 @@ export const NodeView = memo(function NodeView({
 
   if (!protecting) {
     renderRef.current = (
-      <GetPosContext.Provider value={props.getPos}>
+      <NodeKeyContext.Provider value={props.keyNode.key}>
         <Component {...props} />
-      </GetPosContext.Provider>
+      </NodeKeyContext.Provider>
     );
   }
 
@@ -90,9 +98,7 @@ export const NodeView = memo(function NodeView({
   return renderRef.current;
 });
 
-export const GetPosContext = createContext<() => number>(
-  null as unknown as () => number
-);
+export const NodeKeyContext = createContext<string>(null as unknown as string);
 
 export function RemountableNodeView(props: Omit<Props, "forceRemount">) {
   const [key, forceRemount] = useReducer((x) => x + 1, 0);

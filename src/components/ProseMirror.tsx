@@ -13,13 +13,17 @@ import {
 import { computeDocDeco } from "../decorations/computeDocDeco.js";
 import { viewDecorations } from "../decorations/viewDecorations.js";
 import { UseEditorOptions, useEditor } from "../hooks/useEditor.js";
+import { reactKeysPluginKey } from "../plugins/reactKeys.js";
 
 import {
   EditorStateSelectorsProvider,
   EditorStateSelectorsRegistrar,
 } from "./EditorStateSelectorsProvider.js";
 import { LayoutGroup } from "./LayoutGroup.js";
-import { DocNodeViewContext } from "./ProseMirrorDoc.js";
+import {
+  DocNodeViewContext,
+  DocNodeViewContextValue,
+} from "./ProseMirrorDoc.js";
 import { MarkViewComponentProps } from "./marks/MarkViewComponentProps.js";
 import { NodeViewComponentProps } from "./nodes/NodeViewComponentProps.js";
 
@@ -54,6 +58,9 @@ function ProseMirrorInner({
 
   const { editor, state } = useEditor(mount, props);
 
+  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+  const keyTree = reactKeysPluginKey.getState(state)!.keyTree;
+
   const nodeViewConstructors = editor.view.nodeViews;
   const nodeViewContextValue = useMemo<NodeViewContextValue>(() => {
     return {
@@ -65,15 +72,16 @@ function ProseMirrorInner({
   const node = state.doc;
   const decorations = computeDocDeco(editor.view);
   const innerDecorations = viewDecorations(editor.view);
-  const docNodeViewContextValue = useMemo(
+  const docNodeViewContextValue = useMemo<DocNodeViewContextValue>(
     () => ({
       setMount,
       node,
       getPos,
       decorations,
       innerDecorations,
+      keyTree,
     }),
-    [node, decorations, innerDecorations]
+    [node, decorations, innerDecorations, keyTree]
   );
 
   return (

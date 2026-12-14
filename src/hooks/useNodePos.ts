@@ -1,6 +1,7 @@
 import { useContext } from "react";
 
-import { GetPosContext } from "../components/nodes/NodeView.js";
+import { NodeKeyContext } from "../components/nodes/NodeView.js";
+import { reactKeysPluginKey } from "../plugins/reactKeys.js";
 
 import { useEditorState } from "./useEditorState.js";
 
@@ -13,7 +14,10 @@ import { useEditorState } from "./useEditorState.js";
  * implications for large documents.
  */
 export function useNodePos() {
-  useEditorState();
-  const getPos = useContext(GetPosContext);
-  return getPos();
+  const state = useEditorState();
+  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+  const { keyToPos } = reactKeysPluginKey.getState(state)!;
+  const key = useContext(NodeKeyContext);
+  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+  return keyToPos.get(key)!;
 }

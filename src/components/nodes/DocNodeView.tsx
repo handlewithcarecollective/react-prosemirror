@@ -16,6 +16,7 @@ import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
 import { useIsEditorFocused } from "../../hooks/useIsEditorFocused.js";
 import { useNodeViewDescription } from "../../hooks/useNodeViewDescription.js";
 import { useRemoveHideSelectionOnSelectionChange } from "../../hooks/useRemoveHideSelectionOnSelectionChange.js";
+import { KeyNode } from "../../plugins/reactKeys.js";
 import { ChildNodeViews, wrapInDeco } from "../ChildNodeViews.js";
 
 export interface DocNodeViewProps extends Omit<HTMLProps<HTMLElement>, "as"> {
@@ -24,6 +25,7 @@ export interface DocNodeViewProps extends Omit<HTMLProps<HTMLElement>, "as"> {
   getPos: () => number;
   decorations: readonly Decoration[];
   innerDecorations: DecorationSource;
+  keyTree: KeyNode;
   setMount: (mount: HTMLElement | null) => void;
 }
 
@@ -36,6 +38,7 @@ export const DocNodeView = memo(
       decorations,
       innerDecorations,
       setMount,
+      keyTree,
       ...elementProps
     },
     ref
@@ -84,6 +87,7 @@ export const DocNodeView = memo(
           getPos={getPos}
           node={node}
           innerDecorations={innerDecorations}
+          keyNode={keyTree}
         />
       </ChildDescriptionsContext.Provider>
     );
