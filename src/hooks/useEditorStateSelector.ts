@@ -16,6 +16,6 @@ export function useEditorStateSelector<Result>(
 ): Result {
   const store = useContext(EditorStateStoreContext);
 
-  const getSnapshot = () => selector(store.getState());
+  const getSnapshot = () => selector(store.getRenderingState());
   return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 }

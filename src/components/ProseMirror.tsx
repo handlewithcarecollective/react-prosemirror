@@ -94,6 +94,7 @@ function ProseMirrorInner({
   const node = state.doc;
   const decorations = computeDocDeco(editor.view, staticView, editable);
   const innerDecorations = viewDecorations(editor.view, staticView);
+  const isSelectionVisible = state.selection.visible;
   const docNodeViewContextValue = useMemo<DocNodeViewContextValue>(
     () => ({
       setMount,
@@ -101,9 +102,10 @@ function ProseMirrorInner({
       getPos,
       decorations,
       innerDecorations,
+      isSelectionVisible,
       keyTree,
     }),
-    [node, decorations, innerDecorations, keyTree]
+    [node, decorations, innerDecorations, isSelectionVisible, keyTree]
   );
 
   return (
