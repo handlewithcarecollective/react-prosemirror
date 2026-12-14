@@ -3,6 +3,7 @@ import { Mapping } from "prosemirror-transform";
 import { Decoration, DecorationSet, DecorationSource } from "prosemirror-view";
 
 import { AbstractEditorView } from "../AbstractEditorView.js";
+import { StaticEditorView } from "../StaticEditorView.js";
 
 import {
   InternalDecoration,
@@ -192,16 +193,19 @@ const ViewDecorationsCache = new WeakMap<
  * This makes it safe to call in a React render function, even
  * if its result is used in a dependencies array for a hook.
  */
-export function viewDecorations(view: AbstractEditorView): DecorationSource {
+export function viewDecorations(
+  cacheBy: AbstractEditorView,
+  view: StaticEditorView
+): DecorationSource {
   const found: DecorationSource[] = [];
   view.someProp("decorations", (f) => {
     const result = f(view.state);
     if (result && result != empty) found.push(result);
   });
-  const previous = ViewDecorationsCache.get(view);
+  const previous = ViewDecorationsCache.get(cacheBy);
   if (!previous) {
     const result = DecorationGroup.from(found);
-    ViewDecorationsCache.set(view, result);
+    ViewDecorationsCache.set(cacheBy, result);
     return result;
   }
   let numPrevious = 0;
@@ -217,7 +221,7 @@ export function viewDecorations(view: AbstractEditorView): DecorationSource {
   }
   if (!areSetsEqual) {
     const result = DecorationGroup.from(found);
-    ViewDecorationsCache.set(view, result);
+    ViewDecorationsCache.set(cacheBy, result);
     return result;
   }
   return previous;

@@ -1,6 +1,12 @@
 import React, { ComponentType, ReactNode, useMemo, useState } from "react";
 
 import {
+  ReactEditorView,
+  buildNodeViews,
+  changedNodeViews,
+} from "../ReactEditorView.js";
+import { StaticEditorView } from "../StaticEditorView.js";
+import {
   ChildDescriptionsContext,
   ChildDescriptionsContextValue,
 } from "../contexts/ChildDescriptionsContext.js";
@@ -56,12 +62,25 @@ function ProseMirrorInner({
 }: Props) {
   const [mount, setMount] = useState<HTMLElement | null>(null);
 
-  const { editor, state } = useEditor(mount, props);
+  const { editor, state, directEditorProps } = useEditor(mount, props);
+  const isHydrated = editor.view instanceof ReactEditorView;
 
-  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-  const keyTree = reactKeysPluginKey.getState(state)!.keyTree;
+  const staticView = new StaticEditorView(directEditorProps);
 
-  const nodeViewConstructors = editor.view.nodeViews;
+  const editable =
+    isHydrated && !staticView.someProp("editable", (f) => f(state) === false);
+
+  const nextNodeViews = isHydrated
+    ? buildNodeViews(staticView)
+    : editor.view.nodeViews;
+
+  const nodeViewConstructors = changedNodeViews(
+    editor.view.nodeViews,
+    nextNodeViews
+  )
+    ? nextNodeViews
+    : editor.view.nodeViews;
+
   const nodeViewContextValue = useMemo<NodeViewContextValue>(() => {
     return {
       components: { ...nodeViewComponents, ...markViewComponents },
@@ -69,9 +88,12 @@ function ProseMirrorInner({
     };
   }, [markViewComponents, nodeViewComponents, nodeViewConstructors]);
 
+  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+  const keyTree = reactKeysPluginKey.getState(state)!.keyTree;
+
   const node = state.doc;
-  const decorations = computeDocDeco(editor.view);
-  const innerDecorations = viewDecorations(editor.view);
+  const decorations = computeDocDeco(editor.view, staticView, editable);
+  const innerDecorations = viewDecorations(editor.view, staticView);
   const docNodeViewContextValue = useMemo<DocNodeViewContextValue>(
     () => ({
       setMount,
