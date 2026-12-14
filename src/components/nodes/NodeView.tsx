@@ -70,13 +70,17 @@ export const NodeView = memo(function NodeView({
     (props.keyNode.frozen || committedFrozenRef.current) &&
     renderRef.current != null;
 
-  if (!protecting) {
-    renderRef.current = (
-      <NodeKeyContext.Provider value={props.keyNode.key}>
-        <Component {...props} />
-      </NodeKeyContext.Provider>
-    );
-  }
+  const render = protecting ? (
+    renderRef.current
+  ) : (
+    <NodeKeyContext.Provider value={props.keyNode.key}>
+      <Component {...props} />
+    </NodeKeyContext.Provider>
+  );
+
+  useLayoutEffect(() => {
+    renderRef.current = render;
+  });
 
   useLayoutEffect(() => {
     const wasFrozen = committedFrozenRef.current;
