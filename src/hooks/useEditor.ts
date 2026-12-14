@@ -10,6 +10,7 @@ import { EMPTY_STATE } from "../constants.js";
 import { beforeInputPlugin } from "../plugins/beforeInputPlugin.js";
 import { reactKeysPluginKey } from "../plugins/reactKeys.js";
 
+import { useBeforeLayoutEffect } from "./useBeforeLayoutEffect.js";
 import { useClientLayoutEffect } from "./useClientLayoutEffect.js";
 import { useComponentEventListeners } from "./useComponentEventListeners.js";
 import { useEffectEvent } from "./useEffectEvent.js";
@@ -160,7 +161,9 @@ export function useEditor<T extends HTMLElement = HTMLElement>(
     }
   });
 
-  view.update(directEditorProps);
+  useBeforeLayoutEffect(() => {
+    view.update(directEditorProps);
+  });
 
   const editor = useMemo(
     () => ({
@@ -173,5 +176,5 @@ export function useEditor<T extends HTMLElement = HTMLElement>(
     [options.static, registerEventListener, unregisterEventListener, view]
   );
 
-  return { editor, state };
+  return { editor, state, directEditorProps };
 }

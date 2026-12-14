@@ -1,6 +1,7 @@
 import { Decoration } from "prosemirror-view";
 
 import { AbstractEditorView } from "../AbstractEditorView.js";
+import { StaticEditorView } from "../StaticEditorView.js";
 
 const DocDecorationsCache = new WeakMap<AbstractEditorView, [Decoration]>();
 
@@ -15,10 +16,14 @@ const DocDecorationsCache = new WeakMap<AbstractEditorView, [Decoration]>();
  * This makes it safe to call in a React render function, even
  * if its result is used in a dependencies array for a hook.
  */
-export function computeDocDeco(view: AbstractEditorView) {
+export function computeDocDeco(
+  cacheBy: AbstractEditorView,
+  view: StaticEditorView,
+  editable: boolean
+) {
   const attrs = Object.create(null);
   attrs.class = "ProseMirror";
-  attrs.contenteditable = String(view.editable);
+  attrs.contenteditable = String(editable);
 
   view.someProp("attributes", (value) => {
     if (typeof value == "function") value = value(view.state);
@@ -41,20 +46,20 @@ export function computeDocDeco(view: AbstractEditorView) {
     Decoration.node(0, view.state.doc.content.size, attrs),
   ];
 
-  const previous = DocDecorationsCache.get(view);
+  const previous = DocDecorationsCache.get(cacheBy);
   if (!previous) {
-    DocDecorationsCache.set(view, next);
+    DocDecorationsCache.set(cacheBy, next);
     return next;
   }
 
   if (previous[0].to !== view.state.doc.content.size) {
-    DocDecorationsCache.set(view, next);
+    DocDecorationsCache.set(cacheBy, next);
     return next;
   }
 
   // @ts-expect-error Internal property (Decoration.type)
   if (!previous[0].type.eq(next[0].type)) {
-    DocDecorationsCache.set(view, next);
+    DocDecorationsCache.set(cacheBy, next);
     return next;
   }
 

@@ -11,7 +11,7 @@ import { EMPTY_STATE } from "./constants.js";
 import { DOMNode, DOMSelection, DOMSelectionRange } from "./dom.js";
 import { Damage, NodeViewDesc, ViewDesc } from "./viewdesc.js";
 
-function buildNodeViews(view: ReactEditorView) {
+export function buildNodeViews(view: AbstractEditorView) {
   const result: NodeViewSet = Object.create(null);
   function add(obj: NodeViewSet) {
     for (const prop in obj)
@@ -24,7 +24,7 @@ function buildNodeViews(view: ReactEditorView) {
   return result;
 }
 
-function changedNodeViews(a: NodeViewSet, b: NodeViewSet) {
+export function changedNodeViews(a: NodeViewSet, b: NodeViewSet) {
   let nA = 0,
     nB = 0;
   for (const prop in a) {
