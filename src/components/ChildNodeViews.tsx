@@ -417,6 +417,7 @@ export const ChildNodeViews = memo(function ChildNodeViews({
         // by widgets (index === -1), so we can always set
         // children to []
         children: [],
+        frozen: false,
       };
       const key = keyNode.key;
       const child: ChildNode = {

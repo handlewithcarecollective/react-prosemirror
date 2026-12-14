@@ -12,6 +12,7 @@ export function createNodeKey() {
 export interface KeyNode {
   key: string;
   children: readonly KeyNode[];
+  frozen: boolean;
 }
 
 export interface ReactKeysPluginState {
@@ -48,7 +49,7 @@ export function reactKeys() {
         const next: ReactKeysPluginState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
-          keyTree: { key: "", children: [] },
+          keyTree: { key: "", children: [], frozen: false },
           cursorWrapper: null,
           freezeFrom: null,
         };
@@ -60,7 +61,12 @@ export function reactKeys() {
           return true;
         });
 
-        next.keyTree = buildKeyTree(state.doc, next.posToKey, next.keyTree);
+        next.keyTree = buildKeyTree(
+          state.doc,
+          next.posToKey,
+          next.freezeFrom,
+          next.keyTree
+        );
 
         return next;
       },
@@ -158,7 +164,12 @@ export function reactKeys() {
           return true;
         });
 
-        next.keyTree = buildKeyTree(newState.doc, next.posToKey, next.keyTree);
+        next.keyTree = buildKeyTree(
+          newState.doc,
+          next.posToKey,
+          next.freezeFrom,
+          next.keyTree
+        );
 
         return next;
       },
@@ -178,6 +189,7 @@ export function reactKeys() {
 function buildKeyTree(
   doc: Node,
   posToKey: Map<number, string>,
+  freezeFrom: number | null,
   oldTree: KeyNode
 ): KeyNode {
   const oldByKey = new Map<string, KeyNode>();
@@ -200,18 +212,20 @@ function buildKeyTree(
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     const key = posToKey.get(pos)!;
     const children = buildChildren(node, pos + 1);
+    const frozen = pos === freezeFrom;
     const old = oldByKey.get(key);
 
     if (
       old &&
       old.children.length === children.length &&
-      old.children.every((c, i) => c === children[i])
+      old.children.every((c, i) => c === children[i]) &&
+      frozen === old.frozen
     ) {
       return old;
     }
 
-    return { key, children };
+    return { key, children, frozen };
   }
 
-  return { key: "", children: buildChildren(doc, 0) };
+  return { key: "", children: buildChildren(doc, 0), frozen: false };
 }

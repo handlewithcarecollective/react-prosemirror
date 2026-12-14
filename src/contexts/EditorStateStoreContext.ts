@@ -2,29 +2,40 @@ import { EditorState } from "prosemirror-state";
 import { createContext } from "react";
 
 export interface EditorStateStore {
-  getState: () => EditorState;
+  getRenderingState: () => EditorState;
+  getCommittedState: () => EditorState;
   subscribe: (listener: () => void) => () => void;
-  setState: (state: EditorState) => void;
+  setRenderingState: (state: EditorState) => void;
+  resetRenderingState: () => void;
+  commitState: (state: EditorState) => void;
   notifyListeners: () => void;
 }
 
 export function createEditorStateStore(): EditorStateStore {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let state: EditorState = null as any;
+  let renderingState: EditorState = null as unknown as EditorState;
+  let committedState: EditorState = null as unknown as EditorState;
   let pendingNotify = false;
   const listeners = new Set<() => void>();
 
   return {
-    getState: () => state,
+    getRenderingState: () => renderingState,
+    getCommittedState: () => committedState,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    setState: (newState) => {
-      if (state !== newState) {
-        state = newState;
+    setRenderingState: (newState) => {
+      renderingState = newState;
+    },
+    resetRenderingState: () => {
+      renderingState = committedState;
+    },
+    commitState: (newState) => {
+      if (committedState !== newState) {
         pendingNotify = true;
       }
+      committedState = newState;
+      renderingState = newState;
     },
     notifyListeners: () => {
       if (pendingNotify) {

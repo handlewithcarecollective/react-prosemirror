@@ -16,8 +16,7 @@ import React, {
 } from "react";
 
 import { NodeViewContext } from "../../contexts/NodeViewContext.js";
-import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
-import { KeyNode, reactKeysPluginKey } from "../../plugins/reactKeys.js";
+import { KeyNode } from "../../plugins/reactKeys.js";
 
 import { DefaultNodeView } from "./DefaultNodeView.js";
 import { NodeViewComponentProps } from "./NodeViewComponentProps.js";
@@ -38,16 +37,6 @@ export const NodeView = memo(function NodeView({
   ...props
 }: Props) {
   const renderRef = useRef<JSX.Element | null>(null);
-  const frozen = useEditorStateSelector((state) => {
-    const reactKeysState = reactKeysPluginKey.getState(state);
-
-    return (
-      reactKeysState?.freezeFrom != null &&
-      reactKeysState?.keyToPos.get(props.keyNode.key) ===
-        reactKeysState.freezeFrom
-    );
-  });
-
   const { components, constructors } = useContext(NodeViewContext);
 
   const committedFrozenRef = useRef(false);
@@ -78,7 +67,8 @@ export const NodeView = memo(function NodeView({
   // leave the frozen state: `committedFrozenRef` still reflects the previous
   // commit, so we keep returning the exact same cached element reference.
   const protecting =
-    (frozen || committedFrozenRef.current) && renderRef.current != null;
+    (props.keyNode.frozen || committedFrozenRef.current) &&
+    renderRef.current != null;
 
   if (!protecting) {
     renderRef.current = (
@@ -90,10 +80,10 @@ export const NodeView = memo(function NodeView({
 
   useLayoutEffect(() => {
     const wasFrozen = committedFrozenRef.current;
-    committedFrozenRef.current = frozen;
+    committedFrozenRef.current = props.keyNode.frozen;
 
-    if (wasFrozen && !frozen) forceRemount();
-  }, [frozen, forceRemount]);
+    if (wasFrozen && !props.keyNode.frozen) forceRemount();
+  }, [forceRemount, props.keyNode.frozen]);
 
   return renderRef.current;
 });

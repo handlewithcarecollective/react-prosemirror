@@ -18,6 +18,7 @@ export interface DocNodeViewContextValue {
   decorations: readonly Decoration[];
   innerDecorations: DecorationSource;
   setMount: (mount: HTMLElement | null) => void;
+  isSelectionVisible: boolean;
   keyTree: KeyNode;
 }
 
