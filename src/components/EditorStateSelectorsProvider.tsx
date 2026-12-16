@@ -48,7 +48,7 @@ export function EditorStateSelectorsProvider({ children }: ProviderProps) {
     // the render, this is a no-op; otherwise, it wipes up
     // the leak.
     queueMicrotask(() => {
-      store.setRenderingState(store.getCommittedState());
+      store.resetRenderingState();
     });
   }
 
