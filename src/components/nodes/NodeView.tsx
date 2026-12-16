@@ -9,10 +9,7 @@ import React, {
   createContext,
   memo,
   useContext,
-  useLayoutEffect,
   useMemo,
-  useReducer,
-  useRef,
 } from "react";
 
 import { NodeViewContext } from "../../contexts/NodeViewContext.js";
@@ -29,17 +26,10 @@ type Props = {
   getPos: () => number;
   outerDeco: readonly Decoration[];
   innerDeco: DecorationSource;
-  forceRemount: () => void;
 };
 
-export const NodeView = memo(function NodeView({
-  forceRemount,
-  ...props
-}: Props) {
-  const renderRef = useRef<JSX.Element | null>(null);
+export const NodeView = memo(function NodeView(props: Props) {
   const { components, constructors } = useContext(NodeViewContext);
-
-  const committedFrozenRef = useRef(false);
 
   const component = (components[props.node.type.name] ??
     DefaultNodeView) as ComponentType<NodeViewComponentProps>;
@@ -53,50 +43,21 @@ export const NodeView = memo(function NodeView({
   // view otherwise uses the same React components for all custom node views.
   const Component = useMemo(() => {
     if (constructor) {
-      return function NodeView(props: Omit<Props, "forceRemount">) {
+      return function NodeView(props: Props) {
         return <NodeViewConstructorView constructor={constructor} {...props} />;
       };
     } else {
-      return function NodeView(props: Omit<Props, "forceRemount">) {
+      return function NodeView(props: Props) {
         return <ReactNodeView component={component} {...props} />;
       };
     }
   }, [constructor, component]);
 
-  // Protect content while frozen, and also through the single render where we
-  // leave the frozen state: `committedFrozenRef` still reflects the previous
-  // commit, so we keep returning the exact same cached element reference.
-  const protecting =
-    (props.keyNode.frozen || committedFrozenRef.current) &&
-    renderRef.current != null;
-
-  const render = protecting ? (
-    renderRef.current
-  ) : (
+  return (
     <NodeKeyContext.Provider value={props.keyNode.key}>
       <Component {...props} />
     </NodeKeyContext.Provider>
   );
-
-  useLayoutEffect(() => {
-    renderRef.current = render;
-  });
-
-  useLayoutEffect(() => {
-    const wasFrozen = committedFrozenRef.current;
-    committedFrozenRef.current = props.keyNode.frozen;
-
-    if (wasFrozen && !props.keyNode.frozen) forceRemount();
-  }, [forceRemount, props.keyNode.frozen]);
-
-  return render;
 });
 
 export const NodeKeyContext = createContext<string>(null as unknown as string);
-
-export function RemountableNodeView(props: Omit<Props, "forceRemount">) {
-  const [key, forceRemount] = useReducer((x) => x + 1, 0);
-  return (
-    <NodeView key={key.toString()} {...props} forceRemount={forceRemount} />
-  );
-}

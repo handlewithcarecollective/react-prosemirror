@@ -1,5 +1,5 @@
 import { Node } from "prosemirror-model";
-import { Plugin, PluginKey } from "prosemirror-state";
+import { Plugin, PluginKey, Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
 import { ReactWidgetType, widget } from "../decorations/ReactWidgetType.js";
@@ -9,10 +9,38 @@ export function createNodeKey() {
   return key;
 }
 
+/**
+ * The range of text, relative to the start of a node's content,
+ * that is currently owned by an in-progress IME composition. While
+ * it's set, React renders nothing for this range: the DOM that
+ * represents it belongs to the browser.
+ */
+export interface CompositionOffsets {
+  from: number;
+  to: number;
+}
+
 export interface KeyNode {
   key: string;
   children: readonly KeyNode[];
-  frozen: boolean;
+  composition: CompositionOffsets | null;
+}
+
+export interface CompositionRange {
+  /**
+   * The range of text that the composition's DOM text node
+   * represents. This can be more than just the text that's being
+   * composed: browsers usually compose inside of an existing text
+   * node.
+   */
+  from: number;
+  to: number;
+  /**
+   * The part of that range that the composition itself has produced.
+   * As long as this is left alone, the composition can continue.
+   */
+  activeFrom: number;
+  activeTo: number;
 }
 
 export interface ReactKeysPluginState {
@@ -23,7 +51,11 @@ export interface ReactKeysPluginState {
 export interface ReactKeysInternalState extends ReactKeysPluginState {
   keyTree: KeyNode;
   cursorWrapper: Decoration | null;
-  freezeFrom: number | null;
+  /**
+   * The document range of the text that an in-progress IME
+   * composition is protecting, if any.
+   */
+  composition: CompositionRange | null;
 }
 
 export const reactKeysPluginKey = new PluginKey<ReactKeysInternalState>(
@@ -34,8 +66,80 @@ export type ReactKeysPluginMeta = { overrides?: Record<number, number> };
 
 export type ReactKeysPluginMetaInternal = ReactKeysPluginMeta & {
   cursorWrapper?: Decoration | null;
-  freezeFrom?: number | null;
+  composition?: CompositionRange | null;
+  /**
+   * A range of the (new) document whose nodes should be assigned
+   * fresh keys, forcing React to remount them.
+   */
+  rekey?: { from: number; to: number };
 };
+
+const LEAF = "\ufffc";
+
+function compositionText(doc: Node, range: CompositionRange) {
+  return doc.textBetween(range.from, range.to, LEAF, LEAF);
+}
+
+function validComposition(doc: Node, range: CompositionRange | null) {
+  if (!range || range.from >= range.to) return null;
+  if (range.from < 0 || range.to > doc.content.size) return null;
+  if (range.activeFrom < range.from || range.activeTo > range.to) return null;
+  if (range.activeFrom > range.activeTo) return null;
+  const $from = doc.resolve(range.from);
+  const $to = doc.resolve(range.to);
+  if (!$from.sameParent($to) || !$from.parent.inlineContent) return null;
+  if (compositionText(doc, range).includes(LEAF)) return null;
+  return range;
+}
+
+/**
+ * Maps the protected composition range through a transaction that
+ * didn't come from the composition itself.
+ *
+ * The composition survives as long as the text that it produced is
+ * untouched. If the rest of the text in its DOM text node is also
+ * untouched (changes directly next to it are fine), nothing changes.
+ * Otherwise the range shrinks to just the composed text, so that
+ * everything around it can be rendered normally.
+ */
+function mapComposition(
+  range: CompositionRange,
+  tr: Transaction,
+  oldDoc: Node,
+  newDoc: Node
+) {
+  if (!tr.docChanged) return range;
+
+  const activeFrom = tr.mapping.map(range.activeFrom, 1);
+  const activeTo =
+    range.activeFrom == range.activeTo
+      ? activeFrom
+      : tr.mapping.map(range.activeTo, -1);
+  if (activeFrom > activeTo) return null;
+
+  const text = (doc: Node, from: number, to: number) =>
+    doc.textBetween(from, to, LEAF, LEAF);
+  if (
+    text(newDoc, activeFrom, activeTo) !==
+    text(oldDoc, range.activeFrom, range.activeTo)
+  ) {
+    return null;
+  }
+
+  const from = Math.min(tr.mapping.map(range.from, 1), activeFrom);
+  const to = Math.max(tr.mapping.map(range.to, -1), activeTo);
+  const whole = validComposition(newDoc, { from, to, activeFrom, activeTo });
+  if (whole && text(newDoc, from, to) === text(oldDoc, range.from, range.to)) {
+    return whole;
+  }
+
+  return validComposition(newDoc, {
+    from: activeFrom,
+    to: activeTo,
+    activeFrom,
+    activeTo,
+  });
+}
 
 /**
  * Tracks a unique key for each (non-text) node in the
@@ -52,9 +156,9 @@ export function reactKeys() {
         const next: ReactKeysInternalState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
-          keyTree: { key: "", children: [], frozen: false },
+          keyTree: { key: "", children: [], composition: null },
           cursorWrapper: null,
-          freezeFrom: null,
+          composition: null,
         };
         state.doc.descendants((_, pos) => {
           const key = createNodeKey();
@@ -67,7 +171,7 @@ export function reactKeys() {
         next.keyTree = buildKeyTree(
           state.doc,
           next.posToKey,
-          next.freezeFrom,
+          next.composition,
           next.keyTree
         );
 
@@ -91,8 +195,10 @@ export function reactKeys() {
         const cursorWrapper =
           meta && "cursorWrapper" in meta ? meta.cursorWrapper : undefined;
 
-        const freezeFrom =
-          meta && "freezeFrom" in meta ? meta.freezeFrom : undefined;
+        const composition =
+          meta && "composition" in meta ? meta.composition : undefined;
+
+        const rekey = meta && "rekey" in meta ? meta.rekey : undefined;
 
         const next: ReactKeysInternalState = {
           posToKey: new Map<number, string>(),
@@ -112,41 +218,34 @@ export function reactKeys() {
                   )
                 : null
               : cursorWrapper,
-          freezeFrom:
-            freezeFrom === undefined
-              ? value.freezeFrom !== null
-                ? tr.mapping.map(value.freezeFrom, -1)
-                : null
-              : freezeFrom,
+          composition:
+            composition === undefined
+              ? value.composition &&
+                mapComposition(
+                  value.composition,
+                  tr,
+                  oldState.doc,
+                  newState.doc
+                )
+              : validComposition(newState.doc, composition ?? null),
         };
 
-        if (
-          value.freezeFrom !== null &&
-          next.freezeFrom !== null &&
-          tr.getMeta("composition") == null
-        ) {
-          const oldBlock = oldState.doc.nodeAt(value.freezeFrom);
-          const newBlock = newState.doc.nodeAt(next.freezeFrom);
-          if (newBlock && !oldBlock?.eq(newBlock)) {
-            next.freezeFrom = null;
-            next.cursorWrapper = null;
-          }
+        if (!tr.docChanged && next.composition === value.composition) {
+          if (next.cursorWrapper === value.cursorWrapper) return value;
+          return { ...value, cursorWrapper: next.cursorWrapper };
         }
 
         if (!tr.docChanged) {
           return {
             ...value,
-            keyTree:
-              value.freezeFrom === next.freezeFrom
-                ? value.keyTree
-                : buildKeyTree(
-                    newState.doc,
-                    value.posToKey,
-                    next.freezeFrom,
-                    next.keyTree
-                  ),
             cursorWrapper: next.cursorWrapper,
-            freezeFrom: next.freezeFrom,
+            composition: next.composition,
+            keyTree: buildKeyTree(
+              newState.doc,
+              value.posToKey,
+              next.composition,
+              value.keyTree
+            ),
           };
         }
 
@@ -162,9 +261,21 @@ export function reactKeys() {
               : { pos: override, deleted: false };
 
           if (deleted) continue;
+          if (rekey && newPos >= rekey.from && newPos < rekey.to) continue;
 
           next.posToKey.set(newPos, key);
           next.keyToPos.set(key, newPos);
+        }
+
+        if (value.composition && next.composition) {
+          followComposition(
+            oldState.doc,
+            newState.doc,
+            value.composition,
+            next.composition,
+            value,
+            next
+          );
         }
 
         newState.doc.descendants((_, pos) => {
@@ -179,7 +290,7 @@ export function reactKeys() {
         next.keyTree = buildKeyTree(
           newState.doc,
           next.posToKey,
-          next.freezeFrom,
+          next.composition,
           next.keyTree
         );
 
@@ -198,12 +309,72 @@ export function reactKeys() {
   });
 }
 
+/**
+ * Keys normally stay with the first part of a node that gets split.
+ * The DOM that the browser is composing in can't be moved, though, so
+ * while there's a composition, the nodes around it keep their keys
+ * (and with that, their DOM) no matter which part it ends up in.
+ */
+function followComposition(
+  oldDoc: Node,
+  newDoc: Node,
+  oldRange: CompositionRange,
+  newRange: CompositionRange,
+  value: ReactKeysPluginState,
+  next: ReactKeysPluginState
+) {
+  const $old = oldDoc.resolve(oldRange.from);
+  const $new = newDoc.resolve(newRange.from);
+  if ($old.depth != $new.depth) return;
+
+  for (let depth = $old.depth; depth > 0; depth--) {
+    if ($old.node(depth).type != $new.node(depth).type) return;
+    const key = value.posToKey.get($old.before(depth));
+    const pos = $new.before(depth);
+    if (key == null || next.posToKey.get(pos) == key) continue;
+
+    // Whichever node the key was mapped to gets a new one
+    const displaced = next.keyToPos.get(key);
+    if (displaced != null) next.posToKey.delete(displaced);
+    const replaced = next.posToKey.get(pos);
+    if (replaced != null) next.keyToPos.delete(replaced);
+
+    next.posToKey.set(pos, key);
+    next.keyToPos.set(key, pos);
+  }
+}
+
 function buildKeyTree(
   doc: Node,
   posToKey: Map<number, string>,
-  freezeFrom: number | null,
+  composition: CompositionRange | null,
   oldTree: KeyNode
 ): KeyNode {
+  // The position of the node whose content holds the composition
+  // (-1 for the doc itself), and where its content starts.
+  let compositionPos: number | null = null;
+  let compositionStart = 0;
+  if (composition) {
+    const $from = doc.resolve(composition.from);
+    compositionPos = $from.depth ? $from.before() : -1;
+    compositionStart = $from.start();
+  }
+
+  function offsetsFor(pos: number): CompositionOffsets | null {
+    if (!composition || pos !== compositionPos) return null;
+    return {
+      from: composition.from - compositionStart,
+      to: composition.to - compositionStart,
+    };
+  }
+
+  function sameOffsets(
+    a: CompositionOffsets | null,
+    b: CompositionOffsets | null
+  ) {
+    return a === b || (!!a && !!b && a.from === b.from && a.to === b.to);
+  }
+
   const oldByKey = new Map<string, KeyNode>();
   const queue = [oldTree];
   let head: KeyNode | undefined;
@@ -224,20 +395,24 @@ function buildKeyTree(
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     const key = posToKey.get(pos)!;
     const children = buildChildren(node, pos + 1);
-    const frozen = pos === freezeFrom;
+    const composition = offsetsFor(pos);
     const old = oldByKey.get(key);
 
     if (
       old &&
       old.children.length === children.length &&
       old.children.every((c, i) => c === children[i]) &&
-      frozen === old.frozen
+      sameOffsets(composition, old.composition)
     ) {
       return old;
     }
 
-    return { key, children, frozen };
+    return { key, children, composition };
   }
 
-  return { key: "", children: buildChildren(doc, 0), frozen: false };
+  return {
+    key: "",
+    children: buildChildren(doc, 0),
+    composition: offsetsFor(-1),
+  };
 }
