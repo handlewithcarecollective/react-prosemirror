@@ -1,5 +1,13 @@
-import React, { ComponentType, ReactNode, useMemo, useState } from "react";
+import { EditorState } from "prosemirror-state";
+import React, {
+  Component,
+  ComponentType,
+  ReactNode,
+  useMemo,
+  useState,
+} from "react";
 
+import { AbstractEditorView } from "../AbstractEditorView.js";
 import {
   ReactEditorView,
   buildNodeViews,
@@ -53,6 +61,31 @@ export type Props = UseEditorOptions & {
     [markType: string]: ComponentType<MarkViewComponentProps>;
   };
 };
+
+/**
+ * Gives the composition tracker a chance to look at the DOM right
+ * before React starts mutating it. Only class components can run code
+ * at that point in a commit.
+ */
+class BeforeCommit extends Component<{
+  view: AbstractEditorView;
+  state: EditorState;
+  children: ReactNode;
+}> {
+  getSnapshotBeforeUpdate() {
+    const { view } = this.props;
+    if (view instanceof ReactEditorView) view.composition.beforeCommit();
+    return null;
+  }
+
+  componentDidUpdate() {
+    // Required by React when getSnapshotBeforeUpdate is defined
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
 
 function ProseMirrorInner({
   children,
@@ -117,7 +150,9 @@ function ProseMirrorInner({
               value={rootChildDescriptionsContextValue}
             >
               <DocNodeViewContext.Provider value={docNodeViewContextValue}>
-                {children}
+                <BeforeCommit view={editor.view} state={state}>
+                  {children}
+                </BeforeCommit>
               </DocNodeViewContext.Provider>
             </ChildDescriptionsContext.Provider>
           </NodeViewContext.Provider>

@@ -2,19 +2,33 @@
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
 import { cdp } from "@vitest/browser/context";
 import { EditorState, Plugin, TextSelection } from "prosemirror-state";
-import { code, doc, em, p, schema, strong } from "prosemirror-test-builder";
+import {
+  blockquote,
+  br,
+  code,
+  doc,
+  em,
+  img,
+  li,
+  p,
+  schema,
+  strong,
+  ul,
+} from "prosemirror-test-builder";
 import {
   Decoration,
   DecorationSet,
   // @ts-expect-error This is an internal export
   __endComposition,
 } from "prosemirror-view";
-import React, { forwardRef } from "react";
-import { describe, expect, it } from "vitest";
+import React, { forwardRef, useEffect } from "react";
+import { describe, expect, it, onTestFailed } from "vitest";
 
 import { widget } from "../../decorations/ReactWidgetType.js";
+import { reactKeysPluginKey } from "../../plugins/reactKeys.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
 import { WidgetViewComponentProps } from "../WidgetViewComponentProps.js";
+import { NodeViewComponentProps } from "../nodes/NodeViewComponentProps.js";
 
 function wordDeco(state: EditorState) {
   const re = /\w+/g,
@@ -66,8 +80,58 @@ function widgets(positions: number[], sides: number[]) {
   });
 }
 
-// These unfortunately aren't working at the moment, though
-// composition seems to be working generally.
+async function compose(text: string) {
+  await cdp().send("Input.imeSetComposition", {
+    text,
+    selectionStart: text.length,
+    selectionEnd: text.length,
+  });
+}
+
+async function commit(text: string) {
+  await cdp().send("Input.insertText", { text });
+}
+
+/**
+ * Counts the compositions that the browser starts and ends. If the
+ * browser abandons a composition because of something that we did
+ * to the DOM, it starts a new one on the next update.
+ */
+function countCompositions(dom: HTMLElement) {
+  const count = { started: 0, ended: 0 };
+  dom.addEventListener("compositionstart", () => count.started++, true);
+  dom.addEventListener("compositionend", () => count.ended++, true);
+  return count;
+}
+
+/** Wait for a finished composition to have been cleaned up. */
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 60));
+}
+
+/**
+ * Once a composition is over, the DOM must be exactly what it would
+ * have been if the document had been rendered from scratch.
+ */
+function expectCleanDOM(
+  pm: { dom: HTMLElement; state: EditorState },
+  options: Parameters<typeof tempEditor>[0] = {}
+) {
+  const { view: fresh, unmount } = tempEditor({
+    ...options,
+    doc: pm.state.doc as any,
+  });
+  try {
+    expect(pm.dom.innerHTML).toBe(fresh.dom.innerHTML);
+  } finally {
+    unmount();
+  }
+}
+
+function texts(dom: HTMLElement) {
+  return Array.from(dom.querySelectorAll("p"), (p) => p.textContent);
+}
+
 describe("EditorView composition", () => {
   it("supports composition in an empty block", async () => {
     const { view: pm } = tempEditor({ doc: doc(p("<a>")) });
@@ -495,57 +559,6 @@ describe("EditorView composition", () => {
   //   ist(pm.state.doc, doc(p("one"), p("x!wo"), p("three")), eq);
   // });
 
-  // it("doesn't cancel composition when a change happens elsewhere", async () => {
-  //   const { view: pm } = tempEditor({
-  //     doc: doc(p("one"), p("two"), p("three")),
-  //   });
-
-  //   pm.focus();
-
-  //   await cdp().send("Input.imeSetComposition", {
-  //     text: "x",
-  //     selectionStart: 1,
-  //     selectionEnd: 1,
-  //   });
-
-  //   await cdp().send("Input.imeSetComposition", {
-  //     text: "xy",
-  //     selectionStart: 2,
-  //     selectionEnd: 2,
-  //   });
-  //   pm.dispatch(pm.state.tr.insertText("!", 2, 3));
-
-  //   await cdp().send("Input.imeSetComposition", {
-  //     text: "xyz",
-  //     selectionStart: 3,
-  //     selectionEnd: 3,
-  //   });
-
-  //   expect(pm.state.doc).toEqualNode(doc(p("o!e"), p("xyztwo"), p("three")));
-  // });
-
-  // it("handles compositions rapidly following each other", () => {
-  //   const { view: pm } = tempEditor({ doc: doc(p("one"), p("two")) });
-  //   event(pm, "compositionstart");
-  //   const one = findTextNode(pm.dom, "one")!;
-  //   edit(one, "!");
-  //   pm.domObserver.flush();
-  //   event(pm, "compositionend");
-  //   one.nodeValue = "one!!";
-  //   const L2 = pm.dom.lastChild;
-  //   event(pm, "compositionstart");
-  //   const two = findTextNode(pm.dom, "two")!;
-  //   ist(pm.dom.lastChild, L2);
-  //   edit(two, ".");
-  //   pm.domObserver.flush();
-  //   ist(document.getSelection()!.focusNode, two);
-  //   ist(document.getSelection()!.focusOffset, 4);
-  //   ist(pm.composing);
-  //   event(pm, "compositionend");
-  //   pm.domObserver.flush();
-  //   ist(pm.state.doc, doc(p("one!!"), p("two.")), eq);
-  // });
-
   it("can handle cross-paragraph compositions", async () => {
     const startDoc = doc(p("one <a>two"), p("three"), p("four<b> five"));
     const { view: pm } = tempEditor({
@@ -579,5 +592,528 @@ describe("EditorView composition", () => {
     await cdp().send("Input.insertText", { text: "C" });
 
     expect(pm.state.doc).toEqualNode(doc(p("one C five")));
+  });
+
+  describe("alongside other changes", () => {
+    it("keeps composing when text is inserted before it in the same text node", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("hello<a> world")) });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      pm.dispatch(pm.state.tr.insertText("Z", 1));
+
+      expect(pm.composing).toBe(true);
+      expect(pm.state.doc).toEqualNode(doc(p("Zhellox world")));
+      expect(texts(pm.dom)).toEqual(["Zhellox world"]);
+
+      await compose("xy");
+      expect(pm.state.doc).toEqualNode(doc(p("Zhelloxy world")));
+      expect(texts(pm.dom)).toEqual(["Zhelloxy world"]);
+
+      pm.dispatch(pm.state.tr.insertText("Y", 1));
+      await compose("xyz");
+      await commit("xyz");
+
+      expect(pm.state.doc).toEqualNode(doc(p("YZhelloxyz world")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expect(pm.state.selection.from).toBe(11);
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing when text is inserted after it in the same text node", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("hello<a> world")) });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      pm.dispatch(pm.state.tr.insertText("!", pm.state.doc.content.size - 1));
+      expect(texts(pm.dom)).toEqual(["hellox world!"]);
+
+      await compose("xy");
+      pm.dispatch(pm.state.tr.insertText("?", pm.state.doc.content.size - 1));
+      await commit("xy");
+
+      expect(pm.state.doc).toEqualNode(doc(p("helloxy world!?")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing when text right next to it is deleted", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("hello<a> world")) });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      // Remove "hello" and " world", leaving just the composed text
+      pm.dispatch(pm.state.tr.delete(7, 13).delete(1, 6));
+      expect(pm.state.doc).toEqualNode(doc(p("x")));
+      expect(texts(pm.dom)).toEqual(["x"]);
+
+      await compose("xy");
+      await commit("xy");
+
+      expect(pm.state.doc).toEqualNode(doc(p("xy")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing when a change happens in another block", async () => {
+      const { view: pm } = tempEditor({
+        doc: doc(p("one"), p("two<a>"), p("three")),
+      });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      pm.dispatch(pm.state.tr.insertText("!", 2, 3));
+      await compose("xy");
+      pm.dispatch(pm.state.tr.insertText("?", pm.state.doc.content.size - 1));
+      await commit("xy");
+
+      expect(pm.state.doc).toEqualNode(doc(p("o!e"), p("twoxy"), p("three?")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing when the block is split after it", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("one<a> two three")) });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      pm.dispatch(pm.state.tr.split(9));
+      expect(texts(pm.dom)).toEqual(["onex two", " three"]);
+
+      await compose("xy");
+      await commit("xy");
+
+      expect(pm.state.doc).toEqualNode(doc(p("onexy two"), p(" three")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing when a mark is added around it", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("hello<a> world")) });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      pm.dispatch(
+        pm.state.tr.addMark(
+          1,
+          pm.state.doc.content.size - 1,
+          schema.marks.em!.create()
+        )
+      );
+      expect(texts(pm.dom)).toEqual(["hellox world"]);
+
+      await compose("xy");
+      await commit("xy");
+
+      expect(pm.state.doc).toEqualNode(doc(p(em("helloxy world"))));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing inside a mark when marked text is inserted before it", async () => {
+      const { view: pm } = tempEditor({
+        doc: doc(p("one ", em(strong("two"), " three<a>"), " four")),
+      });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      pm.dispatch(pm.state.tr.insertText("Z", 9));
+      expect(texts(pm.dom)).toEqual(["one two Zthreex four"]);
+
+      await compose("xy");
+      pm.dispatch(pm.state.tr.insertText("Y", 2));
+      await commit("xy");
+
+      expect(pm.state.doc).toEqualNode(
+        doc(p("oYne ", em(strong("two"), " Zthreexy"), " four"))
+      );
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing in an empty block when text is inserted next to it", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("<a>")) });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("a");
+      pm.dispatch(pm.state.tr.insertText("Z", 1));
+      expect(texts(pm.dom)).toEqual(["Za"]);
+
+      await compose("ab");
+      pm.dispatch(pm.state.tr.insertText("!", pm.state.doc.content.size - 1));
+      expect(texts(pm.dom)).toEqual(["Zab!"]);
+      await commit("ab");
+
+      expect(pm.state.doc).toEqualNode(doc(p("Zab!")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing with stored marks when text is inserted next to it", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("one<a> two")) });
+      pm.dispatch(pm.state.tr.addStoredMark(schema.marks.em!.create()));
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("a");
+      pm.dispatch(pm.state.tr.insertText("Z", 1));
+      await compose("ab");
+      await commit("ab");
+
+      expect(pm.state.doc).toEqualNode(doc(p("Zone", em("ab"), " two")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("keeps composing while decorations around it change", async () => {
+      const { view: pm } = tempEditor({
+        doc: doc(p("one<a> two")),
+        plugins: [wordHighlighter],
+      });
+      pm.focus();
+      const count = countCompositions(pm.dom);
+
+      await compose("x");
+      pm.dispatch(pm.state.tr.insertText("zero ", 1));
+      await compose("x y");
+      pm.dispatch(
+        pm.state.tr.insertText(" ten", pm.state.doc.content.size - 1)
+      );
+      await commit("x y");
+
+      expect(pm.state.doc).toEqualNode(doc(p("zero onex y two ten")));
+      expect(count).toEqual({ started: 1, ended: 1 });
+
+      await settle();
+      expectCleanDOM(pm, { plugins: [wordHighlighter] });
+    });
+
+    it("gives up on the composition when its text is changed", async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("hello<a> world")) });
+      pm.focus();
+
+      await compose("abc");
+      // Delete the "b" out of the middle of the composed text
+      pm.dispatch(pm.state.tr.delete(7, 8));
+
+      expect(pm.state.doc).toEqualNode(doc(p("helloac world")));
+      expect(texts(pm.dom)).toEqual(["helloac world"]);
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+
+    it("gives up on the composition when its block is deleted", async () => {
+      const { view: pm } = tempEditor({
+        doc: doc(p("one"), p("two<a>"), p("three")),
+      });
+      pm.focus();
+
+      await compose("x");
+      pm.dispatch(pm.state.tr.delete(5, 11));
+
+      expect(pm.state.doc).toEqualNode(doc(p("one"), p("three")));
+      expect(texts(pm.dom)).toEqual(["one", "three"]);
+
+      await settle();
+      expectCleanDOM(pm);
+    });
+  });
+
+  it("doesn't remount the node view that's being composed in", async () => {
+    let mounts = 0;
+    const Paragraph = forwardRef<HTMLParagraphElement, NodeViewComponentProps>(
+      function Paragraph({ children, nodeProps, ...props }, ref) {
+        useEffect(() => {
+          mounts++;
+        }, []);
+        return (
+          <p ref={ref} {...props}>
+            {children}
+          </p>
+        );
+      }
+    );
+
+    const { view: pm } = tempEditor({
+      doc: doc(p("one<a>")),
+      nodeViewComponents: { paragraph: Paragraph },
+    });
+    pm.focus();
+    const block = pm.dom.querySelector("p");
+
+    await compose("x");
+    await compose("xy");
+    await commit("xy");
+    await settle();
+
+    await compose("z");
+    await commit("z");
+    await settle();
+
+    expect(pm.state.doc).toEqualNode(doc(p("onexyz")));
+    expect(mounts).toBe(1);
+    expect(pm.dom.querySelector("p")).toBe(block);
+  });
+
+  it("handles compositions that rapidly follow each other", async () => {
+    const { view: pm } = tempEditor({ doc: doc(p("one<a> two")) });
+    pm.focus();
+
+    await compose("a");
+    await commit("a");
+    await compose("b");
+    await commit("b");
+    await compose("c");
+    await compose("cd");
+    await commit("cd");
+
+    expect(pm.state.doc).toEqualNode(doc(p("oneabcd two")));
+
+    await settle();
+    expect(pm.state.selection.from).toBe(8);
+    expectCleanDOM(pm);
+  });
+
+  it("leaves a clean DOM behind after composing in an empty block", async () => {
+    const { view: pm } = tempEditor({ doc: doc(p("<a>")) });
+    pm.focus();
+
+    await compose("a");
+    await compose("");
+    expect(pm.state.doc).toEqualNode(doc(p()));
+    await compose("b");
+    await compose("bc");
+    await commit("bc");
+
+    expect(pm.state.doc).toEqualNode(doc(p("bc")));
+
+    await settle();
+    expectCleanDOM(pm);
+  });
+
+  it("leaves a clean DOM behind when a composition is cancelled", async () => {
+    const { view: pm } = tempEditor({ doc: doc(p("one<a> two")) });
+    pm.focus();
+
+    await compose("abc");
+    await cdp().send("Input.imeSetComposition", {
+      text: "",
+      selectionStart: 0,
+      selectionEnd: 0,
+    });
+    await commit("");
+
+    expect(pm.state.doc).toEqualNode(doc(p("one two")));
+
+    await settle();
+    expectCleanDOM(pm);
+  });
+
+  // Throws random changes "from another user" at a text block while
+  // it's being composed in, and checks the result against a plain
+  // string model of the document. None of the changes touch the
+  // composed text itself, so the composition must survive all of them.
+  describe("under random concurrent changes", () => {
+    // mulberry32
+    function random(seed: number) {
+      return () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // Without this, Chrome turns spaces next to the composed text
+    // into non-breaking ones, as it would for any contenteditable
+    // element. ProseMirror requires it to be set for that reason.
+    const attributes = { style: "white-space: pre-wrap" };
+
+    const docText = (node: EditorState["doc"]) =>
+      node.textBetween(0, node.content.size, "\n");
+
+    for (let seed = 1; seed <= 50; seed++) {
+      it(`keeps the composition and the DOM intact (seed ${seed})`, async () => {
+        const rand = random(seed);
+        const int = (max: number) => Math.floor(rand() * max);
+        const pick = <T,>(items: T[]) => items[int(items.length)]!;
+
+        const startDocs = [
+          doc(p("alpha beta gamma")),
+          doc(p("alpha ", em("beta"), " gamma")),
+          doc(p(em("alpha ", strong("beta"), " gamma"))),
+          doc(p("alpha"), p("beta ", code("gamma")), p("delta")),
+          doc(p("alpha ", em("beta")), p()),
+          doc(p("alpha ", img(), " beta"), p("gam", br(), "ma")),
+          doc(
+            blockquote(p("alpha beta")),
+            ul(li(p("gamma delta")), li(p(em("epsilon"))))
+          ),
+        ];
+        // Decorations that change with every edit
+        const plugins = rand() < 0.5 ? [wordHighlighter] : [];
+        const startDoc = pick(startDocs);
+        const cursors: number[] = [];
+        startDoc.descendants((node, pos) => {
+          if (!node.isTextblock) return;
+          for (let i = 0; i <= node.content.size; i++)
+            cursors.push(pos + 1 + i);
+        });
+        const cursor = pick(cursors);
+
+        const { view: pm } = tempEditor({
+          doc: startDoc,
+          selection: TextSelection.create(startDoc, cursor),
+          attributes,
+          plugins,
+        });
+        pm.focus();
+        const count = countCompositions(pm.dom);
+
+        // The model: the document's text, and where in it the composed
+        // text is.
+        let model = docText(pm.state.doc);
+        let composed = "";
+        let composedAt = docText(pm.state.doc.cut(0, cursor)).length;
+
+        const trace: string[] = [];
+        // eslint-disable-next-line no-console
+        onTestFailed(() => console.log(trace.join("\n")));
+
+        const check = (step: string) => {
+          trace.push(
+            `${step}\n    ${pm.dom.innerHTML}\n    ${JSON.stringify(
+              reactKeysPluginKey.getState(pm.state)?.composition
+            )}`
+          );
+          expect(docText(pm.state.doc), step).toBe(model);
+          expect(texts(pm.dom).join("\n"), step).toBe(model);
+        };
+
+        // Where the composed text is in the document. Changes from
+        // elsewhere stay clear of it.
+        const composedRange = () => {
+          const { doc: node } = pm.state;
+          for (let pos = 1; pos < node.content.size; pos++) {
+            const to = pos + composed.length;
+            if (
+              to <= node.content.size &&
+              node.resolve(pos).parent.isTextblock &&
+              docText(node.cut(0, pos)).length == composedAt &&
+              // (There can be nodes that aren't text around it)
+              node.textBetween(pos, to, "\n", "\n") == composed
+            ) {
+              return { from: pos, to };
+            }
+          }
+          throw new Error("The composed text isn't in the document");
+        };
+
+        const letters = "abcdefghij";
+        const steps = 8 + int(8);
+        for (let i = 0; i < steps; i++) {
+          const action = int(7);
+          const { from, to } = composedRange();
+          const size = pm.state.doc.content.size;
+
+          if (i == 0 || action < 2) {
+            // The composition moves on
+            const next =
+              composed.length > 1 && rand() < 0.3
+                ? composed.slice(0, -1)
+                : composed + pick(letters.split(""));
+            await compose(next);
+            model =
+              model.slice(0, composedAt) +
+              next +
+              model.slice(composedAt + composed.length);
+            composed = next;
+            check(`compose ${next}`);
+            continue;
+          }
+
+          // Someone else changes something, outside of the composed text
+          const positions: number[] = [];
+          for (let pos = 1; pos < size; pos++) {
+            if (pos > from && pos < to) continue;
+            if (pm.state.doc.resolve(pos).parent.isTextblock) {
+              positions.push(pos);
+            }
+          }
+          const pos = pick(positions);
+          const offset = docText(pm.state.doc.cut(0, pos)).length;
+
+          if (action == 2 || action == 3) {
+            const text = pick(["X", "YY", " Z "]);
+            pm.dispatch(pm.state.tr.insertText(text, pos));
+            model = model.slice(0, offset) + text + model.slice(offset);
+            // Text inserted right where the composed text starts ends
+            // up in front of it
+            if (offset <= composedAt) composedAt += text.length;
+            check(`insert ${JSON.stringify(text)} at ${pos}`);
+          } else if (action == 4) {
+            const $pos = pm.state.doc.resolve(pos);
+            let end = Math.min(pos + 1 + int(3), $pos.end());
+            if (pos <= from) end = Math.min(end, from);
+            if (end <= pos) continue;
+            // Inline nodes that aren't text don't show up in the model
+            const length = pm.state.doc.textBetween(pos, end).length;
+            pm.dispatch(pm.state.tr.delete(pos, end));
+            model = model.slice(0, offset) + model.slice(offset + length);
+            if (offset < composedAt) composedAt -= length;
+            check(`delete ${pos}-${end}`);
+          } else if (action == 5) {
+            const $pos = pm.state.doc.resolve(pos);
+            const mark = pick([schema.marks.em!, schema.marks.strong!]);
+            const tr = pm.state.tr;
+            if (rand() < 0.5)
+              tr.addMark($pos.start(), $pos.end(), mark.create());
+            else tr.removeMark($pos.start(), $pos.end(), mark);
+            pm.dispatch(tr);
+            check(`toggle ${mark.name}`);
+          } else {
+            pm.dispatch(pm.state.tr.split(pos));
+            model = model.slice(0, offset) + "\n" + model.slice(offset);
+            if (offset <= composedAt) composedAt += 1;
+            check(`split at ${pos}`);
+          }
+        }
+
+        await commit(composed);
+        check("commit");
+        expect(count).toEqual({ started: 1, ended: 1 });
+
+        await settle();
+        check("settle");
+        expectCleanDOM(pm, { attributes, plugins });
+      });
+    }
   });
 });

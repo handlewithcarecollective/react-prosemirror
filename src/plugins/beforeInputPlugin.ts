@@ -7,11 +7,6 @@ import { browser } from "../browser.js";
 import { CursorWrapper } from "../components/CursorWrapper.js";
 import { widget } from "../decorations/ReactWidgetType.js";
 import { DOMNode } from "../dom.js";
-import {
-  CompositionViewDesc,
-  TextViewDesc,
-  findTextInFragment,
-} from "../viewdesc.js";
 
 import { reactKeysPluginKey } from "./reactKeys.js";
 
@@ -139,9 +134,6 @@ function revertMutations(records: MutationRecord[]) {
 }
 
 export function beforeInputPlugin() {
-  let observer: MutationObserver | null = null;
-  let preCompositionSnapshot: Fragment | null = null;
-
   // Chrome on Android ignores preventDefault() on some deleteContentBackward
   // events (https://issues.chromium.org/issues/528500162), e.g. when GBoard
   // swaps in a suggestion. We've already applied the deletion ourselves, so
@@ -228,57 +220,20 @@ export function beforeInputPlugin() {
     watching.win?.addEventListener("input", watching.onWindowInput, true);
   }
 
-  function teardownComposition(view: ReactEditorView) {
+  function endComposition(view: ReactEditorView, immediate = false) {
     view.input.composing = false;
-
-    if (observer) {
-      if (
-        view.input.compositionNode &&
-        view.dom.contains(view.input.compositionNode)
-      ) {
-        view.domObserver.queue.push(...observer.takeRecords());
-        view.domObserver.flush();
-      } else {
-        const freezeFrom = reactKeysPluginKey.getState(view.state)?.freezeFrom;
-        const frozenNode =
-          freezeFrom == null ? null : view.state.doc.nodeAt(freezeFrom);
-
-        if (
-          freezeFrom != null &&
-          frozenNode != null &&
-          preCompositionSnapshot
-        ) {
-          // This is a little hacky — it only works because we always abort
-          // compositions if the node after freezeFrom changes, so we can
-          // be sure that if a composition was canceled by the user/browser,
-          // the content hasn't changed since the composition started
-          view.dispatch(
-            view.state.tr.replaceWith(
-              freezeFrom + 1,
-              freezeFrom + 1 + frozenNode.content.size,
-              preCompositionSnapshot
-            )
-          );
-        }
-      }
-      observer.disconnect();
-      observer = null;
-    }
-
     view.input.compositionEndedAt = Date.now();
+    // Changes that the browser makes right as the composition ends
+    // still belong to it.
+    view.input.compositionPendingChanges = view.input.compositionID;
     view.input.compositionNode = null;
     view.input.compositionNodes = [];
     view.input.compositionID++;
-  }
 
-  function teardownCompositionAndUnfreeze(view: ReactEditorView) {
-    teardownComposition(view);
-    view.dispatch(
-      view.state.tr.setMeta(reactKeysPluginKey, {
-        cursorWrapper: null,
-        freezeFrom: null,
-      })
-    );
+    if (immediate) view.composition.finish();
+    else view.composition.end();
+
+    view.input.compositionPendingChanges = 0;
   }
 
   return new Plugin({
@@ -286,13 +241,6 @@ export function beforeInputPlugin() {
       return {
         update(view) {
           if (!(view instanceof ReactEditorView)) return;
-          const frozen =
-            reactKeysPluginKey.getState(view.state)?.freezeFrom != null;
-
-          if (observer && view.composing && !frozen) {
-            teardownComposition(view);
-          }
-
           // Don't revert React's renders, in case beforeinput
           // never reached the window listener
           takeUncancelableDeleteRecords();
@@ -306,6 +254,10 @@ export function beforeInputPlugin() {
       handleDOMEvents: {
         compositionstart(view) {
           if (!(view instanceof ReactEditorView)) return false;
+
+          // If the previous composition hasn't been cleaned up yet, do
+          // so before the browser starts changing the DOM for this one.
+          view.composition.finish();
 
           const storedMarks = view.state.selection.empty
             ? view.state.storedMarks
@@ -352,40 +304,15 @@ export function beforeInputPlugin() {
             view.domSel.sync(true);
           }
 
-          const freezeFrom = view.state.selection.$from.before();
-
-          view.dispatch(
-            view.state.tr.setMeta(reactKeysPluginKey, {
-              freezeFrom,
-            })
-          );
-
-          const frozenDom = view.nodeDOM(freezeFrom);
-          if (!frozenDom) {
-            view.dispatch(
-              view.state.tr.setMeta(reactKeysPluginKey, {
-                cursorWrapper: null,
-                freezeFrom: null,
-              })
-            );
-            return false;
-          }
-
-          preCompositionSnapshot =
-            view.state.doc.nodeAt(freezeFrom)?.content ?? null;
+          // The node whose content the composition is happening in.
+          // The browser is going to change its DOM, and we need to
+          // know how.
+          const $pos = view.state.selection.$from;
+          const parentDOM = $pos.depth ? view.nodeDOM($pos.before()) : view.dom;
+          if (!parentDOM) return false;
 
           view.input.composing = true;
-
-          observer = new MutationObserver((records) => {
-            if (reactKeysPluginKey.getState(view.state)?.freezeFrom == null) {
-              return;
-            }
-            view.domObserver.queue.push(...records);
-            view.domObserver.flush();
-            syncCompositionViewDescs(view);
-          });
-
-          observer.observe(frozenDom, observeOptions);
+          view.composition.start(parentDOM);
 
           return true;
         },
@@ -396,28 +323,28 @@ export function beforeInputPlugin() {
           if (!(view instanceof ReactEditorView)) return false;
           if (!view.composing) return false;
 
-          teardownCompositionAndUnfreeze(view);
+          endComposition(view);
           return true;
         },
         contextmenu(view) {
           if (!(view instanceof ReactEditorView)) return false;
           if (!view.composing) return false;
 
-          teardownCompositionAndUnfreeze(view);
+          endComposition(view, true);
           return false;
         },
         mousedown(view) {
           if (!(view instanceof ReactEditorView)) return false;
           if (!view.composing) return false;
 
-          teardownCompositionAndUnfreeze(view);
+          endComposition(view, true);
           return false;
         },
         touchstart(view) {
           if (!(view instanceof ReactEditorView)) return false;
           if (!view.composing) return false;
 
-          teardownCompositionAndUnfreeze(view);
+          endComposition(view, true);
           return false;
         },
         beforeinput(view, event) {
@@ -545,99 +472,4 @@ export function beforeInputPlugin() {
       },
     },
   });
-}
-
-function syncCompositionViewDescs(view: ReactEditorView) {
-  const compositionNode = view.domObserver.lastChangedTextNode;
-  if (!compositionNode) return;
-
-  const freezeFrom = reactKeysPluginKey.getState(view.state)?.freezeFrom;
-  if (freezeFrom == null) return;
-
-  const compositionBlock = view.state.doc.nodeAt(freezeFrom);
-  if (!compositionBlock) return;
-
-  const compositionBlockDesc = view.docView.descAt(freezeFrom);
-  if (!compositionBlockDesc) return;
-
-  const desc = view.docView.nearestDesc(compositionNode);
-
-  compositionBlockDesc.node = compositionBlock;
-
-  if (desc instanceof TextViewDesc) {
-    if (
-      compositionNode.nodeValue &&
-      desc.node.text !== compositionNode.nodeValue
-    ) {
-      desc.node = view.state.schema.text(
-        compositionNode.nodeValue,
-        desc.node.marks
-      );
-      desc.nodeDOM = compositionNode;
-      compositionNode.pmViewDesc = desc;
-    }
-    return;
-  }
-
-  if (desc instanceof CompositionViewDesc) {
-    if (
-      compositionNode.nodeValue != null &&
-      desc.text !== compositionNode.nodeValue
-    ) {
-      desc.dom = compositionNode;
-      desc.textDOM = compositionNode;
-      desc.text = compositionNode.nodeValue;
-      compositionNode.pmViewDesc = desc;
-    }
-    return;
-  }
-
-  const parentDesc = desc?.contentDOM ? desc : compositionBlockDesc;
-
-  const children = parentDesc.children;
-
-  // Drop any text or composition desc in this container whose DOM the
-  // IME has detached. This covers two cases: a TextViewDesc the IME subsumed
-  // into the composition node, and (on Safari, which replaces the whole text
-  // node on each composition update) any orphaned composition view
-  // desc(s) left over from the previous composition steps.
-  for (let i = children.length - 1; i >= 0; i--) {
-    const c = children[i];
-    if (!(c instanceof TextViewDesc) && !(c instanceof CompositionViewDesc)) {
-      continue;
-    }
-    const dom = c.dom;
-    if (view.dom.contains(dom)) continue;
-    children.splice(i, 1);
-  }
-
-  const contentStart = freezeFrom + 1;
-  const { from, to } = view.state.selection;
-  const textPos = findTextInFragment(
-    compositionBlock.content,
-    compositionNode.nodeValue ?? "",
-    from - contentStart,
-    to - contentStart
-  );
-  if (textPos < 0) return;
-  const startPos = contentStart + textPos;
-
-  let topDOM: DOMNode = compositionNode;
-  while (topDOM.parentNode && topDOM.parentNode !== parentDesc.contentDOM) {
-    topDOM = topDOM.parentNode;
-  }
-
-  const insertIndex =
-    children.findLastIndex((c) => c.posBefore <= startPos) + 1;
-  children.splice(
-    insertIndex,
-    0,
-    new CompositionViewDesc(
-      parentDesc,
-      () => startPos,
-      topDOM,
-      compositionNode,
-      compositionNode.nodeValue ?? ""
-    )
-  );
 }

@@ -29,7 +29,7 @@ import { TextNodeView } from "./TextNodeView.js";
 import { TrailingHackView } from "./TrailingHackView.js";
 import { WidgetView } from "./WidgetView.js";
 import { MarkView } from "./marks/MarkView.js";
-import { RemountableNodeView } from "./nodes/NodeView.js";
+import { NodeView } from "./nodes/NodeView.js";
 
 export function wrapInDeco(reactNode: JSX.Element | string, deco: Decoration) {
   const {
@@ -50,12 +50,17 @@ export function wrapInDeco(reactNode: JSX.Element | string, deco: Decoration) {
   return cloneElement(reactNode, mergeReactProps(reactNode.props, props));
 }
 
+const COMPOSITION_KEY = "composition";
+
 function areChildrenEqual(a: Child, b: Child) {
   return (
     a.type === b.type &&
     a.marks.every((mark) => mark.isInSet(b.marks)) &&
     b.marks.every((mark) => mark.isInSet(a.marks)) &&
     a.key === b.key &&
+    (a.type !== "composition" ||
+      b.type !== "composition" ||
+      a.text === b.text) &&
     (a.type !== "node" ||
       b.type !== "node" ||
       (a.node.eq(b.node) &&
@@ -101,7 +106,25 @@ type ChildHack = {
   key: string;
 };
 
-type Child = ChildNode | ChildWidget | ChildNativeWidget | ChildHack;
+/**
+ * Stands in for the range of text that an in-progress IME composition
+ * owns. The DOM for it belongs to the browser, so this renders
+ * nothing.
+ */
+type ChildComposition = {
+  type: "composition";
+  text: string;
+  marks: readonly Mark[];
+  index: number;
+  key: string;
+};
+
+type Child =
+  | ChildNode
+  | ChildWidget
+  | ChildNativeWidget
+  | ChildHack
+  | ChildComposition;
 
 type SharedMarksProps = {
   childViews: Child[];
@@ -122,7 +145,7 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
     <NativeWidgetView key={child.key} widget={child.widget} getPos={getPos} />
   ) : child.type === "hack" ? (
     <child.component key={child.key} getPos={getPos} />
-  ) : child.node.isText ? (
+  ) : child.type === "composition" ? null : child.node.isText ? (
     <ChildDescriptionsContext.Consumer key={child.key}>
       {({ siblingsRef, parentRef }) => (
         <TextNodeView
@@ -136,7 +159,7 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
       )}
     </ChildDescriptionsContext.Consumer>
   ) : (
-    <RemountableNodeView
+    <NodeView
       key={child.key}
       getPos={getPos}
       keyNode={child.keyNode}
@@ -285,7 +308,7 @@ const ChildElement = memo(
             {element}
           </MarkView>
         ),
-        <RemountableNodeView
+        <NodeView
           key={child.key}
           getPos={getPos}
           keyNode={child.keyNode}
@@ -311,13 +334,7 @@ function createChildElements(children: Child[]): ReactNode[] {
   if (!children.length) return [];
 
   if (children.every((child) => child.type !== "node" || child.node.isInline)) {
-    return [
-      <InlineView
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        key={children[0]!.key}
-        childViews={children}
-      />,
-    ];
+    return [<InlineView key="inline" childViews={children} />];
   }
 
   return children.map((child) => {
@@ -373,10 +390,54 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   let widgetChildren: Array<ChildNativeWidget | ChildWidget> = [];
   let lastNodeChild: ChildNode | null = null;
 
+  const composition = parentKeyNode.composition;
+
+  function addNode(
+    childNode: Node,
+    keyNode: KeyNode,
+    outerDeco: readonly Decoration[],
+    innerDeco: DecorationSource,
+    offset: number,
+    index: number
+  ) {
+    const key = keyNode.key;
+    const child: ChildNode = {
+      type: "node",
+      keyNode,
+      node: childNode,
+      marks: childNode.marks,
+      innerDeco,
+      outerDeco,
+      index,
+      key: keyNode.key,
+    };
+
+    adjustWidgetMarksBack(widgetChildren, child);
+
+    const prevChild = byKeyRef.current.children.get(key);
+    if (prevChild && areChildrenEqual(prevChild, child)) {
+      offsetsByKey.set(key, offset);
+      childrenByKey.set(key, prevChild);
+      lastNodeChild = prevChild as ChildNode;
+    } else {
+      offsetsByKey.set(key, offset);
+      childrenByKey.set(key, child);
+      lastNodeChild = child;
+    }
+    keysSeen.set(key, keysSeen.size);
+    widgetChildren = [];
+  }
+
   iterDeco(
     node,
     innerDecorations,
     (widget, isNative, offset, index, insideNode) => {
+      // Like prosemirror-view, don't draw widgets in the middle of
+      // the text that's being composed.
+      if (composition && offset > composition.from && offset < composition.to) {
+        return;
+      }
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const widgetMarks = ((widget as any).type.spec.marks as Mark[]) ?? [];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -436,34 +497,63 @@ export const ChildNodeViews = memo(function ChildNodeViews({
         // by widgets (index === -1), so we can always set
         // children to []
         children: [],
-        frozen: false,
-      };
-      const key = keyNode.key;
-      const child: ChildNode = {
-        type: "node",
-        keyNode,
-        node: childNode,
-        marks: childNode.marks,
-        innerDeco,
-        outerDeco,
-        index,
-        key: keyNode.key,
+        composition: null,
       };
 
-      adjustWidgetMarksBack(widgetChildren, child);
-
-      const prevChild = byKeyRef.current.children.get(key);
-      if (prevChild && areChildrenEqual(prevChild, child)) {
-        offsetsByKey.set(key, offset);
-        childrenByKey.set(key, prevChild);
-        lastNodeChild = prevChild as ChildNode;
-      } else {
-        offsetsByKey.set(key, offset);
-        childrenByKey.set(key, child);
-        lastNodeChild = child;
+      const end = offset + childNode.nodeSize;
+      if (
+        !composition ||
+        !childNode.isText ||
+        offset >= composition.to ||
+        end <= composition.from
+      ) {
+        addNode(childNode, keyNode, outerDeco, innerDeco, offset, index);
+        return;
       }
-      keysSeen.set(key, keysSeen.size);
-      widgetChildren = [];
+
+      // This text overlaps with the text that the browser is
+      // composing. Render the parts of it that stick out on either
+      // side, and nothing for the part that the composition owns.
+      const cutFrom = Math.max(composition.from - offset, 0);
+      const cutTo = Math.min(composition.to - offset, childNode.nodeSize);
+      if (cutFrom > 0) {
+        addNode(
+          childNode.cut(0, cutFrom),
+          { ...keyNode, key: `${keyNode.key}:before` },
+          outerDeco,
+          innerDeco,
+          offset,
+          -1
+        );
+      }
+      if (!childrenByKey.has(COMPOSITION_KEY)) {
+        const child: ChildComposition = {
+          type: "composition",
+          text: node.textBetween(composition.from, composition.to),
+          marks: [],
+          index,
+          key: COMPOSITION_KEY,
+        };
+        const prevChild = byKeyRef.current.children.get(COMPOSITION_KEY);
+        offsetsByKey.set(COMPOSITION_KEY, composition.from);
+        childrenByKey.set(
+          COMPOSITION_KEY,
+          prevChild && areChildrenEqual(prevChild, child) ? prevChild : child
+        );
+        keysSeen.set(COMPOSITION_KEY, keysSeen.size);
+        lastNodeChild = null;
+        widgetChildren = [];
+      }
+      if (cutTo < childNode.nodeSize) {
+        addNode(
+          childNode.cut(cutTo),
+          { ...keyNode, key: `${keyNode.key}:after` },
+          outerDeco,
+          innerDeco,
+          offset + cutTo,
+          -1
+        );
+      }
     }
   );
 
@@ -477,11 +567,13 @@ export const ChildNodeViews = memo(function ChildNodeViews({
 
     if (
       !lastChild ||
-      lastChild.type !== "node" ||
-      (lastChild.node.isInline && !lastChild.node.isText) ||
-      // RegExp.test actually handles undefined just fine
-      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-      /\n$/.test(lastChild.node.text!)
+      (lastChild.type === "composition"
+        ? /\n$/.test(lastChild.text)
+        : lastChild.type !== "node" ||
+          (lastChild.node.isInline && !lastChild.node.isText) ||
+          // RegExp.test actually handles undefined just fine
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+          /\n$/.test(lastChild.node.text!))
     ) {
       children.push(
         {

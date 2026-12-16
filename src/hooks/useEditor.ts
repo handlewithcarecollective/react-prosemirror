@@ -156,6 +156,7 @@ export function useEditor<T extends HTMLElement = HTMLElement>(
       view.domSelection()
     ) {
       flushSyncRef.current = false;
+      view.composition.afterCommit();
       view.commitPendingEffects();
       flushSyncRef.current = true;
     }
