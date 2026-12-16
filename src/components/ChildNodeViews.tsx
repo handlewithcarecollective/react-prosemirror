@@ -356,6 +356,9 @@ export const ChildNodeViews = memo(function ChildNodeViews({
     [getInnerPos, getOffset]
   );
 
+  const offsetsByKey = new Map<string, number>();
+  const childrenByKey = new Map<string, Child>();
+
   useBeforeLayoutEffect(() => {
     byKeyRef.current = {
       children: childrenByKey,
@@ -369,9 +372,6 @@ export const ChildNodeViews = memo(function ChildNodeViews({
 
   let widgetChildren: Array<ChildNativeWidget | ChildWidget> = [];
   let lastNodeChild: ChildNode | null = null;
-
-  const offsetsByKey = new Map<string, number>();
-  const childrenByKey = new Map<string, Child>();
 
   iterDeco(
     node,

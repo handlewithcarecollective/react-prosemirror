@@ -133,6 +133,15 @@ export function reactKeys() {
         if (!tr.docChanged) {
           return {
             ...value,
+            keyTree:
+              value.freezeFrom === next.freezeFrom
+                ? value.keyTree
+                : buildKeyTree(
+                    newState.doc,
+                    next.posToKey,
+                    next.freezeFrom,
+                    next.keyTree
+                  ),
             cursorWrapper: next.cursorWrapper,
             freezeFrom: next.freezeFrom,
           };
@@ -193,11 +202,11 @@ function buildKeyTree(
   oldTree: KeyNode
 ): KeyNode {
   const oldByKey = new Map<string, KeyNode>();
-  const stack = [oldTree];
+  const queue = [oldTree];
   let head: KeyNode | undefined;
-  while ((head = stack.shift())) {
+  while ((head = queue.pop())) {
     oldByKey.set(head.key, head);
-    stack.unshift(...head.children);
+    queue.push(...head.children);
   }
 
   function buildChildren(parent: Node, firstChildPos: number) {
