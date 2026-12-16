@@ -96,9 +96,70 @@ const observeOptions = {
   subtree: true,
 };
 
+// Revert DOM mutations made when we failed to cancel an input event
+function revertMutations(records: MutationRecord[]) {
+  for (let i = records.length - 1; i >= 0; i--) {
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const record = records[i]!;
+    switch (record.type) {
+      case "characterData": {
+        record.target.nodeValue = record.oldValue;
+        break;
+      }
+      case "attributes": {
+        const element = record.target as Element;
+        if (record.attributeName == null) break;
+        if (record.oldValue == null) {
+          element.removeAttributeNS(
+            record.attributeNamespace,
+            record.attributeName
+          );
+        } else {
+          element.setAttributeNS(
+            record.attributeNamespace,
+            record.attributeName,
+            record.oldValue
+          );
+        }
+        break;
+      }
+      case "childList": {
+        for (const node of Array.from(record.addedNodes)) {
+          if (node.parentNode === record.target) {
+            record.target.removeChild(node);
+          }
+        }
+        for (const node of Array.from(record.removedNodes)) {
+          record.target.insertBefore(node, record.nextSibling);
+        }
+        break;
+      }
+    }
+  }
+}
+
 export function beforeInputPlugin() {
   let observer: MutationObserver | null = null;
   let preCompositionSnapshot: Fragment | null = null;
+  // Observer that watches the browser's mutations in case of an uncancelable deleteContentBackwards
+  let notCanceledDeleteObserver: MutationObserver | null = null;
+
+  function stopWatchingForNotCanceledDelete(
+    view: ReactEditorView,
+    deliveredRecords: MutationRecord[] = []
+  ) {
+    if (!notCanceledDeleteObserver) return;
+    const records = [
+      ...deliveredRecords,
+      ...notCanceledDeleteObserver.takeRecords(),
+    ];
+    notCanceledDeleteObserver.disconnect();
+    notCanceledDeleteObserver = null;
+    if (!records.length) return;
+    // Undo any mutations the DOM made as a result of the not canceled deleteContentBackwards
+    revertMutations(records);
+    view.domSel.sync(true);
+  }
 
   function teardownComposition(view: ReactEditorView) {
     view.input.composing = false;
@@ -171,6 +232,7 @@ export function beforeInputPlugin() {
       handleDOMEvents: {
         compositionstart(view) {
           if (!(view instanceof ReactEditorView)) return false;
+          stopWatchingForNotCanceledDelete(view);
 
           const storedMarks = view.state.selection.empty
             ? view.state.storedMarks
@@ -285,16 +347,16 @@ export function beforeInputPlugin() {
           teardownCompositionAndUnfreeze(view);
           return false;
         },
+        input(view) {
+          if (!(view instanceof ReactEditorView)) return false;
+          stopWatchingForNotCanceledDelete(view);
+          return false;
+        },
         beforeinput(view, event) {
-          if (
-            // We handle both insertFromComposition and deleteContentBackward after
-            // input events instead of in beforeinput, so we don't preventDefault
-            // on them (for deleteContentBackward, this is because on Android Chrome,
-            // preventDefault doesn't work in some cases)
-            !["insertFromComposition", "deleteContentBackward"].includes(
-              event.inputType
-            )
-          ) {
+          if (!(view instanceof ReactEditorView)) return false;
+          stopWatchingForNotCanceledDelete(view);
+
+          if (event.inputType !== "insertFromComposition") {
             event.preventDefault();
           }
           switch (event.inputType) {
@@ -395,25 +457,19 @@ export function beforeInputPlugin() {
                 }
               }
 
-              // On Android a `deleteContentBackward` event for a selection may not actually be cancelable,
-              // so we have to wait for the `input` event to fire and then update our state to match the DOM
-              if (event.inputType === "deleteContentBackward") {
-                view.dom.addEventListener(
-                  "input",
-                  (inputEvent) => {
-                    if (
-                      !view.state.doc.eq(doc) ||
-                      inputEvent.inputType !== "deleteContentBackward"
-                    ) {
-                      return;
-                    }
+              view.dispatch(tr);
 
-                    view.dispatch(tr);
-                  },
-                  { once: true }
-                );
-              } else {
-                view.dispatch(tr);
+              // deleteContentBackwards events are sometimes not actually
+              // cancelable on Android Chrome
+              if (event.inputType === "deleteContentBackward") {
+                stopWatchingForNotCanceledDelete(view);
+                notCanceledDeleteObserver = new MutationObserver((records) => {
+                  stopWatchingForNotCanceledDelete(view, records);
+                });
+                notCanceledDeleteObserver.observe(view.dom, observeOptions);
+                // If preventDefault worked, no input event fires, so stop watching
+                // on the next tick to avoid accidentally recording non-input changes.
+                setTimeout(() => stopWatchingForNotCanceledDelete(view), 0);
               }
               break;
             }

@@ -177,6 +177,35 @@ describe("DOM change", () => {
     expect(view.state.doc).toEqualNode(doc(p("one", em("y"))));
   });
 
+  describe("when the browser fails to cancel deleteContentBackwards input", () => {
+    async function withIgnoredCancel(fn: () => Promise<void>) {
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const original = InputEvent.prototype.preventDefault;
+      InputEvent.prototype.preventDefault = function (this: InputEvent) {
+        if (
+          this.type === "beforeinput" &&
+          this.inputType === "deleteContentBackwards"
+        )
+          return;
+        original.call(this);
+      };
+      try {
+        await fn();
+      } finally {
+        InputEvent.prototype.preventDefault = original;
+      }
+    }
+
+    it("does not delete twice", async () => {
+      const { view } = tempEditor({ doc: doc(p("abc<a>")) });
+      view.focus();
+
+      await withIgnoredCancel(() => userEvent.keyboard("{Backspace}"));
+
+      expect(view.state.doc).toEqualNode(doc(p("ab")));
+    });
+  });
+
   it("works when a node's contentDOM is deleted", async () => {
     const { view } = tempEditor({ doc: doc(p("one"), pre("two<a>")) });
     view.focus();
