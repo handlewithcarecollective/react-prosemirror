@@ -4,10 +4,12 @@ import React, {
   ComponentType,
   ReactNode,
   cloneElement,
+  createContext,
   createElement,
   memo,
   useCallback,
   useContext,
+  useMemo,
   useRef,
 } from "react";
 
@@ -16,7 +18,8 @@ import { EditorContext } from "../contexts/EditorContext.js";
 import { ReactWidgetDecoration } from "../decorations/ReactWidgetType.js";
 import { InternalDecorationSource } from "../decorations/internalTypes.js";
 import { iterDeco } from "../decorations/iterDeco.js";
-import { reactKeysPluginKey } from "../plugins/reactKeys.js";
+import { useBeforeLayoutEffect } from "../hooks/useBeforeLayoutEffect.js";
+import { KeyNode } from "../plugins/reactKeys.js";
 import { htmlAttrsToReactProps, mergeReactProps } from "../props.js";
 import { sameOuterDeco } from "../viewdesc.js";
 
@@ -57,7 +60,8 @@ function areChildrenEqual(a: Child, b: Child) {
       b.type !== "node" ||
       (a.node.eq(b.node) &&
         sameOuterDeco(a.outerDeco, b.outerDeco) &&
-        (a.innerDeco as InternalDecorationSource).eq(b.innerDeco))) &&
+        (a.innerDeco as InternalDecorationSource).eq(b.innerDeco) &&
+        a.keyNode === b.keyNode)) &&
     (a as ChildWidget).widget === (b as ChildWidget).widget
   );
 }
@@ -66,7 +70,6 @@ type ChildWidget = {
   type: "widget";
   widget: ReactWidgetDecoration;
   marks: readonly Mark[];
-  offset: number;
   index: number;
   key: string;
 };
@@ -75,18 +78,17 @@ type ChildNativeWidget = {
   type: "native-widget";
   widget: Decoration;
   marks: readonly Mark[];
-  offset: number;
   index: number;
   key: string;
 };
 
 type ChildNode = {
   type: "node";
+  keyNode: KeyNode;
   node: Node;
   marks: readonly Mark[];
   innerDeco: DecorationSource;
   outerDeco: readonly Decoration[];
-  offset: number;
   index: number;
   key: string;
 };
@@ -95,7 +97,6 @@ type ChildHack = {
   type: "hack";
   component: ComponentType<{ getPos: () => number }>;
   marks: readonly Mark[];
-  offset: number;
   index: number;
   key: string;
 };
@@ -103,31 +104,19 @@ type ChildHack = {
 type Child = ChildNode | ChildWidget | ChildNativeWidget | ChildHack;
 
 type SharedMarksProps = {
-  getInnerPos: () => number;
   childViews: Child[];
 };
 
-const ChildView = memo(function ChildView({
-  child,
-  getInnerPos,
-}: {
-  child: Child;
-  getInnerPos: () => number;
-}) {
+const ChildView = memo(function ChildView({ child }: { child: Child }) {
   const { view } = useContext(EditorContext);
 
-  const childRef = useRef<Child>(child);
-  childRef.current = child;
-
-  const getPos = useCallback(() => {
-    return getInnerPos() + childRef.current.offset;
-  }, [getInnerPos]);
+  const getPos = useGetPos(child);
 
   return child.type === "widget" ? (
     <WidgetView
       key={child.key}
-      widget={child.widget as unknown as ReactWidgetDecoration}
       getPos={getPos}
+      widget={child.widget as unknown as ReactWidgetDecoration}
     />
   ) : child.type === "native-widget" ? (
     <NativeWidgetView key={child.key} widget={child.widget} getPos={getPos} />
@@ -138,8 +127,8 @@ const ChildView = memo(function ChildView({
       {({ siblingsRef, parentRef }) => (
         <TextNodeView
           view={view}
-          node={child.node}
           getPos={getPos}
+          node={child.node}
           siblingsRef={siblingsRef}
           parentRef={parentRef}
           decorations={child.outerDeco}
@@ -149,8 +138,9 @@ const ChildView = memo(function ChildView({
   ) : (
     <RemountableNodeView
       key={child.key}
-      node={child.node}
       getPos={getPos}
+      keyNode={child.keyNode}
+      node={child.node}
       outerDeco={child.outerDeco}
       innerDeco={child.innerDeco}
     />
@@ -159,41 +149,27 @@ const ChildView = memo(function ChildView({
 
 const InlinePartition = memo(function InlinePartition({
   childViews,
-  getInnerPos,
 }: {
   childViews: [Child, ...Child[]];
-  getInnerPos: () => number;
 }) {
   const firstChild = childViews[0];
-  const firstChildRef = useRef(firstChild);
-  firstChildRef.current = firstChild;
-
-  const getPos = useCallback(() => {
-    return getInnerPos() + firstChildRef.current.offset;
-  }, [getInnerPos]);
+  const getPos = useGetPos(firstChild);
 
   const firstMark = firstChild.marks[0];
   if (!firstMark) {
     return (
       <>
         {childViews.map((child) => {
-          return (
-            <ChildView
-              key={child.key}
-              child={child}
-              getInnerPos={getInnerPos}
-            />
-          );
+          return <ChildView key={child.key} child={child} />;
         })}
       </>
     );
   }
 
   return (
-    <MarkView key={firstChild.key} mark={firstMark} getPos={getPos} inline>
+    <MarkView key={firstChild.key} getPos={getPos} mark={firstMark} inline>
       <InlineView
         key={firstChild.key}
-        getInnerPos={getInnerPos}
         childViews={childViews.map((child) => ({
           ...child,
           marks: child.marks.slice(1),
@@ -203,10 +179,7 @@ const InlinePartition = memo(function InlinePartition({
   );
 });
 
-const InlineView = memo(function InlineView({
-  getInnerPos,
-  childViews,
-}: SharedMarksProps) {
+const InlineView = memo(function InlineView({ childViews }: SharedMarksProps) {
   // const editorState = useEditorState();
   const partitioned = childViews.reduce((acc, child) => {
     const lastPartition = acc[acc.length - 1];
@@ -243,52 +216,12 @@ const InlineView = memo(function InlineView({
           <InlinePartition
             key={firstChild.key}
             childViews={childViews as [Child, ...Child[]]}
-            getInnerPos={getInnerPos}
           />
         );
       })}
     </>
   );
 });
-
-function createKey(
-  innerPos: number,
-  offset: number,
-  index: number,
-  type: Child["type"],
-  posToKey: Map<number, string> | undefined,
-  widget?: ReactWidgetDecoration | Decoration
-) {
-  const pos = innerPos + offset;
-  const key = posToKey?.get(pos);
-
-  if (type === "widget" || type === "native-widget") {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    if ((widget as any).type.spec.key)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return (widget as any).type.spec.key;
-
-    if (type === "widget") {
-      // eslint-disable-next-line no-console
-      console.warn(
-        `Widget at position ${pos} doesn't have a key specified. React ProseMirror will generate a key partially based on this widget’s index into its parent’s children. This can cause issues if there are multiple adjacent widgets.`
-      );
-    }
-    return `${key}-${index}`;
-  }
-
-  if (key) return key;
-
-  // if (!doc) return pos;
-
-  const parentPos = innerPos - 1;
-
-  const parentKey = posToKey?.get(parentPos);
-
-  if (parentKey) return `${parentKey}-${offset}`;
-
-  return pos;
-}
 
 function adjustWidgetMarksForward(
   lastNodeChild: ChildNode | null,
@@ -342,19 +275,8 @@ function adjustWidgetMarksBack(
 }
 
 const ChildElement = memo(
-  function ChildElement({
-    child,
-    getInnerPos,
-  }: {
-    child: Child;
-    getInnerPos: () => number;
-  }) {
-    const childRef = useRef<Child>(child);
-    childRef.current = child;
-
-    const getPos = useCallback(() => {
-      return getInnerPos() + childRef.current.offset;
-    }, [getInnerPos]);
+  function ChildElement({ child }: { child: Child }) {
+    const getPos = useGetPos(child);
 
     if (child.type === "node") {
       return child.marks.reduce(
@@ -365,20 +287,15 @@ const ChildElement = memo(
         ),
         <RemountableNodeView
           key={child.key}
+          getPos={getPos}
+          keyNode={child.keyNode}
           outerDeco={child.outerDeco}
           node={child.node}
           innerDeco={child.innerDeco}
-          getPos={getPos}
         />
       );
     } else {
-      return (
-        <InlineView
-          key={child.key}
-          childViews={[child]}
-          getInnerPos={getInnerPos}
-        />
-      );
+      return <InlineView key={child.key} childViews={[child]} />;
     }
   }
   /**
@@ -390,10 +307,7 @@ const ChildElement = memo(
   // (prevProps, nextProps) => areChildrenEqual(prevProps.child, nextProps.child)
 );
 
-function createChildElements(
-  children: Child[],
-  getInnerPos: () => number
-): ReactNode[] {
+function createChildElements(children: Child[]): ReactNode[] {
   if (!children.length) return [];
 
   if (children.every((child) => child.type !== "node" || child.node.isInline)) {
@@ -402,15 +316,12 @@ function createChildElements(
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
         key={children[0]!.key}
         childViews={children}
-        getInnerPos={getInnerPos}
       />,
     ];
   }
 
   return children.map((child) => {
-    return (
-      <ChildElement key={child.key} child={child} getInnerPos={getInnerPos} />
-    );
+    return <ChildElement key={child.key} child={child} />;
   });
 }
 
@@ -418,16 +329,42 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   getPos,
   node,
   innerDecorations,
+  keyNode: parentKeyNode,
 }: {
   getPos: () => number;
   node: Node | undefined;
   innerDecorations: DecorationSource;
+  keyNode: KeyNode;
 }) {
-  const { view } = useContext(EditorContext);
+  const byKeyRef = useRef<{
+    children: Map<string, Child>;
+    offsets: Map<string, number>;
+  }>({ children: new Map(), offsets: new Map() });
 
   const getInnerPos = useCallback(() => getPos() + 1, [getPos]);
+  const getOffset = useCallback(
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    (key: string) => byKeyRef.current.offsets.get(key)!,
+    []
+  );
 
-  const childMap = useRef(new Map<string, Child>()).current;
+  const getPosContextValue = useMemo(
+    () => ({
+      getInnerPos,
+      getOffset,
+    }),
+    [getInnerPos, getOffset]
+  );
+
+  const offsetsByKey = new Map<string, number>();
+  const childrenByKey = new Map<string, Child>();
+
+  useBeforeLayoutEffect(() => {
+    byKeyRef.current = {
+      children: childrenByKey,
+      offsets: offsetsByKey,
+    };
+  });
 
   if (!node) return null;
 
@@ -439,103 +376,98 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   iterDeco(
     node,
     innerDecorations,
-    (widget, isNative, offset, index) => {
-      const posToKey = reactKeysPluginKey.getState(view.state)?.posToKey;
+    (widget, isNative, offset, index, insideNode) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const widgetMarks = ((widget as any).type.spec.marks as Mark[]) ?? [];
-      let key;
-      if (isNative) {
-        key = createKey(
-          getInnerPos(),
-          offset,
-          index,
-          "native-widget",
-          posToKey,
-          widget
-        );
-        const child = {
-          type: "native-widget",
-          widget,
-          marks: widgetMarks,
-          offset,
-          index,
-          key,
-        } as const;
-        const prevChild = childMap.get(key);
-        if (prevChild && areChildrenEqual(prevChild, child)) {
-          prevChild.offset = offset;
-        } else {
-          childMap.set(key, child);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let key: string = (widget as any).type.spec.key;
+      if (!key) {
+        if (!isNative) {
+          // eslint-disable-next-line no-console
+          console.warn(
+            `Widget at offset ${offset} in its parent doesn't have a key specified. React ProseMirror will generate a key partially based on this widget’s index into its parent’s children. This can cause issues if there are multiple adjacent widgets.`,
+            widget
+          );
         }
-        keysSeen.set(key, keysSeen.size);
-      } else {
-        key = createKey(
-          getInnerPos(),
-          offset,
-          index,
-          "widget",
-          posToKey,
-          widget
-        );
-        const child = {
-          type: "widget",
-          widget: widget as ReactWidgetDecoration,
-          marks: widgetMarks,
-          offset,
-          index,
-          key,
-        } as const;
-        const prevChild = childMap.get(key);
-        if (prevChild && areChildrenEqual(prevChild, child)) {
-          prevChild.offset = offset;
-        } else {
-          childMap.set(key, child);
-        }
-        keysSeen.set(key, keysSeen.size);
+        // Widgets at the same position are reported consecutively,
+        // with index = (index of the following node) + (number of
+        // widgets already reported at this position). Base the key
+        // on the key of the node that starts at this position, if
+        // there is one, so that it survives changes earlier in the
+        // parent.
+        const nodeKey = insideNode
+          ? undefined
+          : parentKeyNode.children[index - widgetChildren.length]?.key;
+        key = `${nodeKey}-${index}`;
       }
-      const child = childMap.get(key) as ChildWidget | ChildNativeWidget;
+      const child: ChildWidget | ChildNativeWidget = isNative
+        ? {
+            type: "native-widget",
+            widget,
+            marks: widgetMarks,
+            index,
+            key,
+          }
+        : {
+            type: "widget",
+            widget: widget as ReactWidgetDecoration,
+            marks: widgetMarks,
+            index,
+            key,
+          };
+
+      adjustWidgetMarksForward(lastNodeChild, child);
+
+      const prevChild = byKeyRef.current.children.get(key);
+      if (prevChild && areChildrenEqual(prevChild, child)) {
+        offsetsByKey.set(key, offset);
+        childrenByKey.set(key, prevChild);
+      } else {
+        offsetsByKey.set(key, offset);
+        childrenByKey.set(key, child);
+      }
+      keysSeen.set(key, keysSeen.size);
       widgetChildren.push(child);
-      adjustWidgetMarksForward(
-        lastNodeChild,
-        childMap.get(key) as ChildWidget | ChildNativeWidget
-      );
     },
     (childNode, outerDeco, innerDeco, offset, index) => {
-      const posToKey = reactKeysPluginKey.getState(view.state)?.posToKey;
-      const key = createKey(getInnerPos(), offset, index, "node", posToKey);
-      const child = {
+      const keyNode = parentKeyNode.children[index] ?? {
+        key: `${parentKeyNode.key}-${offset}`,
+        // This fallback only occurs for text nodes split
+        // by widgets (index === -1), so we can always set
+        // children to []
+        children: [],
+        frozen: false,
+      };
+      const key = keyNode.key;
+      const child: ChildNode = {
         type: "node",
+        keyNode,
         node: childNode,
         marks: childNode.marks,
         innerDeco,
         outerDeco,
-        offset,
         index,
-        key,
-      } as const;
-      const prevChild = childMap.get(key);
+        key: keyNode.key,
+      };
+
+      adjustWidgetMarksBack(widgetChildren, child);
+
+      const prevChild = byKeyRef.current.children.get(key);
       if (prevChild && areChildrenEqual(prevChild, child)) {
-        prevChild.offset = offset;
+        offsetsByKey.set(key, offset);
+        childrenByKey.set(key, prevChild);
         lastNodeChild = prevChild as ChildNode;
       } else {
-        childMap.set(key, child);
+        offsetsByKey.set(key, offset);
+        childrenByKey.set(key, child);
         lastNodeChild = child;
       }
       keysSeen.set(key, keysSeen.size);
-      adjustWidgetMarksBack(widgetChildren, lastNodeChild);
       widgetChildren = [];
     }
   );
 
-  for (const key of childMap.keys()) {
-    if (!keysSeen.has(key)) {
-      childMap.delete(key);
-    }
-  }
-
-  const children = Array.from(childMap.values()).sort(
-    // We already ensured that these existed in keysSeen in the previous
-    // step
+  const children = Array.from(childrenByKey.values()).sort(
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     (a, b) => keysSeen.get(a.key)! - keysSeen.get(b.key)!
   );
@@ -556,7 +488,6 @@ export const ChildNodeViews = memo(function ChildNodeViews({
           type: "hack",
           component: SeparatorHackView,
           marks: [],
-          offset: lastChild?.offset ?? 0,
           index: (lastChild?.index ?? 0) + 1,
           key: "trailing-hack-img",
         },
@@ -564,15 +495,43 @@ export const ChildNodeViews = memo(function ChildNodeViews({
           type: "hack",
           component: TrailingHackView,
           marks: [],
-          offset: lastChild?.offset ?? 0,
           index: (lastChild?.index ?? 0) + 2,
           key: "trailing-hack-br",
         }
       );
+      offsetsByKey.set(
+        "trailing-hack-img",
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        lastChild ? offsetsByKey.get(lastChild.key)! : 0
+      );
+      offsetsByKey.set(
+        "trailing-hack-br",
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        lastChild ? offsetsByKey.get(lastChild.key)! : 0
+      );
     }
   }
 
-  const childElements = createChildElements(children, getInnerPos);
+  const childElements = createChildElements(children);
 
-  return <>{childElements}</>;
+  return (
+    <GetPosContext.Provider value={getPosContextValue}>
+      {childElements}
+    </GetPosContext.Provider>
+  );
 });
+
+interface GetPosContextValue {
+  getInnerPos: () => number;
+  getOffset: (key: string) => number;
+}
+
+const GetPosContext = createContext(null as unknown as GetPosContextValue);
+
+function useGetPos(child: Child) {
+  const { getInnerPos, getOffset } = useContext(GetPosContext);
+  return useCallback(
+    () => getInnerPos() + getOffset(child.key),
+    [child.key, getInnerPos, getOffset]
+  );
+}

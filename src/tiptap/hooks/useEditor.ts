@@ -12,6 +12,7 @@ import {
 import { useSyncExternalStore } from "use-sync-external-store/shim/index.js";
 
 import { StaticEditorView } from "../../StaticEditorView.js";
+import { useBeforeLayoutEffect } from "../../hooks/useBeforeLayoutEffect.js";
 
 class ReactEditor extends Editor {
   constructor(options?: Partial<EditorOptions>) {
@@ -352,7 +353,9 @@ export function useEditor(
 ): Editor | null {
   const mostRecentOptions = useRef(options);
 
-  mostRecentOptions.current = options;
+  useBeforeLayoutEffect(() => {
+    mostRecentOptions.current = options;
+  });
 
   const [instanceManager] = useState(
     () => new EditorInstanceManager(mostRecentOptions)

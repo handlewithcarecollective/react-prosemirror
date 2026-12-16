@@ -1,10 +1,12 @@
-import React, { ReactNode, useContext, useLayoutEffect, useMemo } from "react";
+import React, { ReactNode, useContext, useMemo } from "react";
 
 import {
   EditorStateStore,
   EditorStateStoreContext,
   createEditorStateStore,
 } from "../contexts/EditorStateStoreContext.js";
+import { useBeforeLayoutEffect } from "../hooks/useBeforeLayoutEffect.js";
+import { useClientLayoutEffect } from "../hooks/useClientLayoutEffect.js";
 import { useEditorState } from "../hooks/useEditorState.js";
 
 interface RegistrarProps {
@@ -28,18 +30,37 @@ interface ProviderProps {
 export function EditorStateSelectorsProvider({ children }: ProviderProps) {
   const editorState = useEditorState();
   const store = useContext(EditorStateStoreContext);
+  if (!store.getCommittedState()) {
+    store.commitState(editorState);
+  }
 
   // This _must_ be set during render so that child components
   // get the latest values from their selectors during render,
   // if they happen to render before store.notifyListeners()
   // is called
-  store.setState(editorState);
+  store.setRenderingState(editorState);
+  if (editorState !== store.getCommittedState()) {
+    // Because we modified a ref during render, we risk leaking
+    // the update if React abandons the render. So we also
+    // queue a microtask to reset the rendering state to
+    // the committed state. If the useBeforeLayoutEffect
+    // below has already run because React _didn't_ abandon
+    // the render, this is a no-op; otherwise, it wipes up
+    // the leak.
+    queueMicrotask(() => {
+      store.resetRenderingState();
+    });
+  }
+
+  useBeforeLayoutEffect(() => {
+    store.commitState(editorState);
+  });
 
   // This means that we get a double-render whenever the selectors update,
   // but everything is consistent during both renders.
   // Only components with new selector values will render on
   // the second render cycle
-  useLayoutEffect(() => {
+  useClientLayoutEffect(() => {
     store.notifyListeners();
   }, [editorState, store]);
 

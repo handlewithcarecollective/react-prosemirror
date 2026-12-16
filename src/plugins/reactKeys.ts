@@ -1,3 +1,4 @@
+import { Node } from "prosemirror-model";
 import { Plugin, PluginKey } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
@@ -8,9 +9,16 @@ export function createNodeKey() {
   return key;
 }
 
+export interface KeyNode {
+  key: string;
+  children: readonly KeyNode[];
+  frozen: boolean;
+}
+
 export interface ReactKeysPluginState {
   posToKey: Map<number, string>;
   keyToPos: Map<string, number>;
+  keyTree: KeyNode;
   cursorWrapper: Decoration | null;
   freezeFrom: number | null;
 }
@@ -41,6 +49,7 @@ export function reactKeys() {
         const next: ReactKeysPluginState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
+          keyTree: { key: "", children: [], frozen: false },
           cursorWrapper: null,
           freezeFrom: null,
         };
@@ -51,6 +60,14 @@ export function reactKeys() {
           next.keyToPos.set(key, pos);
           return true;
         });
+
+        next.keyTree = buildKeyTree(
+          state.doc,
+          next.posToKey,
+          next.freezeFrom,
+          next.keyTree
+        );
+
         return next;
       },
       /**
@@ -74,9 +91,10 @@ export function reactKeys() {
         const freezeFrom =
           meta && "freezeFrom" in meta ? meta.freezeFrom : undefined;
 
-        const next = {
+        const next: ReactKeysPluginState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
+          keyTree: value.keyTree,
           cursorWrapper:
             cursorWrapper === undefined
               ? value.cursorWrapper
@@ -115,6 +133,15 @@ export function reactKeys() {
         if (!tr.docChanged) {
           return {
             ...value,
+            keyTree:
+              value.freezeFrom === next.freezeFrom
+                ? value.keyTree
+                : buildKeyTree(
+                    newState.doc,
+                    next.posToKey,
+                    next.freezeFrom,
+                    next.keyTree
+                  ),
             cursorWrapper: next.cursorWrapper,
             freezeFrom: next.freezeFrom,
           };
@@ -136,6 +163,7 @@ export function reactKeys() {
           next.posToKey.set(newPos, key);
           next.keyToPos.set(key, newPos);
         }
+
         newState.doc.descendants((_, pos) => {
           if (next.posToKey.has(pos)) return true;
 
@@ -144,6 +172,14 @@ export function reactKeys() {
           next.keyToPos.set(key, pos);
           return true;
         });
+
+        next.keyTree = buildKeyTree(
+          newState.doc,
+          next.posToKey,
+          next.freezeFrom,
+          next.keyTree
+        );
+
         return next;
       },
     },
@@ -157,4 +193,48 @@ export function reactKeys() {
       },
     },
   });
+}
+
+function buildKeyTree(
+  doc: Node,
+  posToKey: Map<number, string>,
+  freezeFrom: number | null,
+  oldTree: KeyNode
+): KeyNode {
+  const oldByKey = new Map<string, KeyNode>();
+  const queue = [oldTree];
+  let head: KeyNode | undefined;
+  while ((head = queue.pop())) {
+    oldByKey.set(head.key, head);
+    queue.push(...head.children);
+  }
+
+  function buildChildren(parent: Node, firstChildPos: number) {
+    const children: KeyNode[] = [];
+    parent.forEach((child, offset) =>
+      children.push(build(child, firstChildPos + offset))
+    );
+    return children;
+  }
+
+  function build(node: Node, pos: number) {
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    const key = posToKey.get(pos)!;
+    const children = buildChildren(node, pos + 1);
+    const frozen = pos === freezeFrom;
+    const old = oldByKey.get(key);
+
+    if (
+      old &&
+      old.children.length === children.length &&
+      old.children.every((c, i) => c === children[i]) &&
+      frozen === old.frozen
+    ) {
+      return old;
+    }
+
+    return { key, children, frozen };
+  }
+
+  return { key: "", children: buildChildren(doc, 0), frozen: false };
 }
