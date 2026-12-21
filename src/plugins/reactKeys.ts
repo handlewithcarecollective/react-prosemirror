@@ -1,7 +1,12 @@
 import { Node } from "prosemirror-model";
-import { Plugin, PluginKey, Transaction } from "prosemirror-state";
+import { Plugin, PluginKey } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
+import {
+  CompositionRange,
+  followComposition,
+  nextComposition,
+} from "../composition/range.js";
 import { ReactWidgetType, widget } from "../decorations/ReactWidgetType.js";
 
 export function createNodeKey() {
@@ -11,9 +16,10 @@ export function createNodeKey() {
 
 /**
  * The range of text, relative to the start of a node's content,
- * that is currently owned by an in-progress IME composition. While
- * it's set, React renders nothing for this range: the DOM that
- * represents it belongs to the browser.
+ * that an in-progress IME composition is protecting, along with the
+ * key of the rendered text that is being held in place for it (null
+ * when the browser composes in a text node of its own, and nothing
+ * is rendered for the range).
  */
 export interface CompositionOffsets {
   from: number;
@@ -25,31 +31,6 @@ export interface KeyNode {
   key: string;
   children: readonly KeyNode[];
   composition: CompositionOffsets | null;
-}
-
-export interface CompositionRange {
-  /**
-   * The range of text that the composition's DOM text node
-   * represents. This can be more than just the text that's being
-   * composed: browsers usually compose inside of an existing text
-   * node.
-   */
-  from: number;
-  to: number;
-  /**
-   * The part of that range that the composition itself has produced.
-   * As long as this is left alone, the composition can continue.
-   */
-  activeFrom: number;
-  activeTo: number;
-  /**
-   * The React key of the rendered text that the composition is
-   * happening in. That text stays mounted, and keeps rendering what
-   * it rendered when the composition started. Null when the browser
-   * is composing in a text node of its own, in which case nothing is
-   * rendered for the range.
-   */
-  key: string | null;
 }
 
 export interface ReactKeysPluginState {
@@ -74,81 +55,6 @@ export type ReactKeysPluginMetaInternal = ReactKeysPluginMeta & {
   cursorWrapper?: Decoration | null;
   composition?: CompositionRange | null;
 };
-
-const LEAF = "\ufffc";
-
-function compositionText(doc: Node, range: CompositionRange) {
-  return doc.textBetween(range.from, range.to, LEAF, LEAF);
-}
-
-function validComposition(doc: Node, range: CompositionRange | null) {
-  if (!range || range.from >= range.to) return null;
-  if (range.from < 0 || range.to > doc.content.size) return null;
-  if (range.activeFrom < range.from || range.activeTo > range.to) return null;
-  if (range.activeFrom > range.activeTo) return null;
-  const $from = doc.resolve(range.from);
-  const $to = doc.resolve(range.to);
-  if (!$from.sameParent($to) || !$from.parent.inlineContent) return null;
-  if (compositionText(doc, range).includes(LEAF)) return null;
-  return range;
-}
-
-/**
- * Maps the protected composition range through a transaction that
- * didn't come from the composition itself.
- *
- * The composition survives as long as the text that it produced is
- * untouched. If the rest of the text in its DOM text node is also
- * untouched (changes directly next to it are fine), nothing changes.
- * Otherwise the range shrinks to just the composed text, so that
- * everything around it can be rendered normally.
- */
-function mapComposition(
-  range: CompositionRange,
-  tr: Transaction,
-  oldDoc: Node,
-  newDoc: Node
-) {
-  if (!tr.docChanged) return range;
-
-  const activeFrom = tr.mapping.map(range.activeFrom, 1);
-  const activeTo =
-    range.activeFrom == range.activeTo
-      ? activeFrom
-      : tr.mapping.map(range.activeTo, -1);
-  if (activeFrom > activeTo) return null;
-
-  const text = (doc: Node, from: number, to: number) =>
-    doc.textBetween(from, to, LEAF, LEAF);
-  if (
-    text(newDoc, activeFrom, activeTo) !==
-    text(oldDoc, range.activeFrom, range.activeTo)
-  ) {
-    return null;
-  }
-
-  const from = Math.min(tr.mapping.map(range.from, 1), activeFrom);
-  const to = Math.max(tr.mapping.map(range.to, -1), activeTo);
-  const key = range.key;
-  const whole = validComposition(newDoc, {
-    from,
-    to,
-    activeFrom,
-    activeTo,
-    key,
-  });
-  if (whole && text(newDoc, from, to) === text(oldDoc, range.from, range.to)) {
-    return whole;
-  }
-
-  return validComposition(newDoc, {
-    from: activeFrom,
-    to: activeTo,
-    activeFrom,
-    activeTo,
-    key,
-  });
-}
 
 /**
  * Tracks a unique key for each (non-text) node in the
@@ -225,16 +131,13 @@ export function reactKeys() {
                   )
                 : null
               : cursorWrapper,
-          composition:
-            composition === undefined
-              ? value.composition &&
-                mapComposition(
-                  value.composition,
-                  tr,
-                  oldState.doc,
-                  newState.doc
-                )
-              : validComposition(newState.doc, composition ?? null),
+          composition: nextComposition(
+            value.composition,
+            composition,
+            tr,
+            oldState.doc,
+            newState.doc
+          ),
         };
 
         if (!tr.docChanged && next.composition === value.composition) {
@@ -313,41 +216,6 @@ export function reactKeys() {
       },
     },
   });
-}
-
-/**
- * Keys normally stay with the first part of a node that gets split.
- * The DOM that the browser is composing in can't be moved, though, so
- * while there's a composition, the nodes around it keep their keys
- * (and with that, their DOM) no matter which part it ends up in.
- */
-function followComposition(
-  oldDoc: Node,
-  newDoc: Node,
-  oldRange: CompositionRange,
-  newRange: CompositionRange,
-  value: ReactKeysPluginState,
-  next: ReactKeysPluginState
-) {
-  const $old = oldDoc.resolve(oldRange.from);
-  const $new = newDoc.resolve(newRange.from);
-  if ($old.depth != $new.depth) return;
-
-  for (let depth = $old.depth; depth > 0; depth--) {
-    if ($old.node(depth).type != $new.node(depth).type) return;
-    const key = value.posToKey.get($old.before(depth));
-    const pos = $new.before(depth);
-    if (key == null || next.posToKey.get(pos) == key) continue;
-
-    // Whichever node the key was mapped to gets a new one
-    const displaced = next.keyToPos.get(key);
-    if (displaced != null) next.posToKey.delete(displaced);
-    const replaced = next.posToKey.get(pos);
-    if (replaced != null) next.keyToPos.delete(replaced);
-
-    next.posToKey.set(pos, key);
-    next.keyToPos.set(key, pos);
-  }
 }
 
 function buildKeyTree(
