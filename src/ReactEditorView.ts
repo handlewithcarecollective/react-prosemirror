@@ -7,7 +7,7 @@ import {
 } from "prosemirror-view";
 
 import { AbstractEditorView, NodeViewSet } from "./AbstractEditorView.js";
-import { CompositionTracker } from "./composition.js";
+import { CompositionTracker } from "./composition/CompositionTracker.js";
 import { EMPTY_STATE } from "./constants.js";
 import { DOMNode, DOMSelection, DOMSelectionRange } from "./dom.js";
 import { Damage, NodeViewDesc, ViewDesc } from "./viewdesc.js";
