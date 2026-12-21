@@ -45,6 +45,7 @@ export const CursorWrapper = forwardRef<
       // eslint-disable-next-line react/no-unknown-property
       mark-placeholder="true"
       alt=""
+      style={{ width: 0, height: 0 }}
       {...props}
     />
   );
