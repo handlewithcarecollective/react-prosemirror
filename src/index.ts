@@ -16,15 +16,22 @@ export { useSelectNode } from "./hooks/useSelectNode.js";
 export { useIgnoreMutation } from "./hooks/useIgnoreMutation.js";
 export { useIsEditorStatic } from "./hooks/useIsEditorStatic.js";
 export { useIsNodeSelected } from "./hooks/useIsNodeSelected.js";
-export {
-  reactKeys,
-  reactKeysPluginKey,
-  type ReactKeysPluginState,
-  type ReactKeysPluginMeta,
-} from "./plugins/reactKeys.js";
+export { reactKeys, type ReactKeysPluginMeta } from "./plugins/reactKeys.js";
 export { widget } from "./decorations/ReactWidgetType.js";
 export { useMergedDOMRefs } from "./refs.js";
 
 export type { NodeViewComponentProps } from "./components/nodes/NodeViewComponentProps.js";
 export type { MarkViewComponentProps } from "./components/marks/MarkViewComponentProps.js";
 export type { WidgetViewComponentProps } from "./components/WidgetViewComponentProps.js";
+
+import { PluginKey } from "prosemirror-state";
+
+import {
+  type ReactKeysPluginState,
+  reactKeysPluginKey as internalPluginKey,
+} from "./plugins/reactKeys.js";
+
+const reactKeysPluginKey =
+  internalPluginKey as unknown as PluginKey<ReactKeysPluginState>;
+
+export { reactKeysPluginKey, ReactKeysPluginState };
