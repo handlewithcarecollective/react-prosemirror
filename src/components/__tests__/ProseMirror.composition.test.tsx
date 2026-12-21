@@ -28,6 +28,7 @@ import { widget } from "../../decorations/ReactWidgetType.js";
 import { reactKeysPluginKey } from "../../plugins/reactKeys.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
 import { WidgetViewComponentProps } from "../WidgetViewComponentProps.js";
+import { MarkViewComponentProps } from "../marks/MarkViewComponentProps.js";
 import { NodeViewComponentProps } from "../nodes/NodeViewComponentProps.js";
 
 function wordDeco(state: EditorState) {
@@ -880,6 +881,43 @@ describe("EditorView composition", () => {
     expect(pm.state.doc).toEqualNode(doc(p("onexyz")));
     expect(mounts).toBe(1);
     expect(pm.dom.querySelector("p")).toBe(block);
+  });
+
+  it("doesn't remount the mark view or the text that's being composed in", async () => {
+    let mounts = 0;
+    const Em = forwardRef<HTMLElement, MarkViewComponentProps>(function Em(
+      props,
+      ref
+    ) {
+      useEffect(() => {
+        mounts++;
+      }, []);
+      return <em ref={ref}>{props.children}</em>;
+    });
+
+    const { view: pm } = tempEditor({
+      doc: doc(p("one ", em("two<a>", strong(" three")))),
+      markViewComponents: { em: Em },
+    });
+    pm.focus();
+    const markDOM = pm.dom.querySelector("em");
+    const textDOM = markDOM?.firstChild;
+    const count = countCompositions(pm.dom);
+
+    await compose("x");
+    pm.dispatch(pm.state.tr.insertText("Z", 1));
+    await compose("xy");
+    await commit("xy");
+    await settle();
+
+    expect(pm.state.doc).toEqualNode(
+      doc(p("Zone ", em("twoxy", strong(" three"))))
+    );
+    expect(count).toEqual({ started: 1, ended: 1 });
+    expect(mounts).toBe(1);
+    expect(pm.dom.querySelector("em")).toBe(markDOM);
+    expect(pm.dom.querySelector("em")?.firstChild).toBe(textDOM);
+    expectCleanDOM(pm, { markViewComponents: { em: Em } });
   });
 
   it("handles compositions that rapidly follow each other", async () => {

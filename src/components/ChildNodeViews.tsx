@@ -66,7 +66,8 @@ function areChildrenEqual(a: Child, b: Child) {
       (a.node.eq(b.node) &&
         sameOuterDeco(a.outerDeco, b.outerDeco) &&
         (a.innerDeco as InternalDecorationSource).eq(b.innerDeco) &&
-        a.keyNode === b.keyNode)) &&
+        a.keyNode === b.keyNode &&
+        a.pinned === b.pinned)) &&
     (a as ChildWidget).widget === (b as ChildWidget).widget
   );
 }
@@ -96,7 +97,57 @@ type ChildNode = {
   outerDeco: readonly Decoration[];
   index: number;
   key: string;
+  /**
+   * Set on the text that the browser is composing in. Its DOM has to
+   * stay exactly as it is, so it keeps rendering what it rendered
+   * before the composition started, in the same place.
+   */
+  pinned?: Pinned;
+  /**
+   * The keys of the groups of siblings (one per shared mark, from
+   * the outside in) that a pinned child was rendered in.
+   */
+  groupKeys?: readonly string[];
 };
+
+type Pinned = {
+  node: Node;
+  outerDeco: readonly Decoration[];
+  groupKeys: readonly string[];
+};
+
+/**
+ * Inline children are grouped by the marks that they share, with a
+ * group per mark, nested from the outside in. Find the keys that the
+ * groups holding the child at `index` are rendered with.
+ */
+function groupKeysFor(children: readonly Child[], index: number) {
+  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+  const marks = children[index]!.marks;
+  const keys: string[] = [];
+  let lo = 0;
+  let hi = children.length;
+  for (let depth = 0; depth <= marks.length; depth++) {
+    const mark = marks[depth];
+    const grouped = (child: Child) =>
+      mark
+        ? child.marks.length > depth &&
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+          child.marks[depth]!.eq(mark)
+        : child.marks.length == depth;
+    let start = index;
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    while (start > lo && grouped(children[start - 1]!)) start--;
+    let end = index + 1;
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    while (end < hi && grouped(children[end]!)) end++;
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    keys.push(children[start]!.key);
+    lo = start;
+    hi = end;
+  }
+  return keys;
+}
 
 type ChildHack = {
   type: "hack";
@@ -151,6 +202,8 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
         <TextNodeView
           view={view}
           getPos={getPos}
+          childKey={child.key}
+          rendered={child.pinned}
           node={child.node}
           siblingsRef={siblingsRef}
           parentRef={parentRef}
@@ -172,8 +225,10 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
 
 const InlinePartition = memo(function InlinePartition({
   childViews,
+  groupKey,
 }: {
   childViews: [Child, ...Child[]];
+  groupKey: string;
 }) {
   const firstChild = childViews[0];
   const getPos = useGetPos(firstChild);
@@ -190,12 +245,14 @@ const InlinePartition = memo(function InlinePartition({
   }
 
   return (
-    <MarkView key={firstChild.key} getPos={getPos} mark={firstMark} inline>
+    <MarkView key={groupKey} getPos={getPos} mark={firstMark} inline>
       <InlineView
-        key={firstChild.key}
+        key={groupKey}
         childViews={childViews.map((child) => ({
           ...child,
           marks: child.marks.slice(1),
+          ...(child.type === "node" &&
+            child.groupKeys && { groupKeys: child.groupKeys.slice(1) }),
         }))}
       />
     </MarkView>
@@ -230,14 +287,36 @@ const InlineView = memo(function InlineView({ childViews }: SharedMarksProps) {
     return [...acc, [child]];
   }, [] as Child[][]);
 
+  // A group is normally keyed by its first child. The group that
+  // holds the text that's being composed in keeps the key that it
+  // had, whatever happens to the children before that text.
+  let pinnedKey: string | undefined;
+  for (const partition of partitioned) {
+    for (const child of partition) {
+      if (child.type === "node" && child.groupKeys) {
+        pinnedKey = child.groupKeys[0];
+      }
+    }
+  }
+
   return (
     <>
       {partitioned.map((childViews) => {
         const firstChild = childViews[0];
         if (!firstChild) return null;
+        const pinned = childViews.some(
+          (child) => child.type === "node" && child.groupKeys
+        );
+        const key = pinned
+          ? // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+            pinnedKey!
+          : firstChild.key === pinnedKey
+          ? `${firstChild.key}:displaced`
+          : firstChild.key;
         return (
           <InlinePartition
-            key={firstChild.key}
+            key={key}
+            groupKey={key}
             childViews={childViews as [Child, ...Child[]]}
           />
         );
@@ -356,7 +435,8 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   const byKeyRef = useRef<{
     children: Map<string, Child>;
     offsets: Map<string, number>;
-  }>({ children: new Map(), offsets: new Map() });
+    list: readonly Child[];
+  }>({ children: new Map(), offsets: new Map(), list: [] });
 
   const getInnerPos = useCallback(() => getPos() + 1, [getPos]);
   const getOffset = useCallback(
@@ -375,11 +455,13 @@ export const ChildNodeViews = memo(function ChildNodeViews({
 
   const offsetsByKey = new Map<string, number>();
   const childrenByKey = new Map<string, Child>();
+  let childList: readonly Child[] = [];
 
   useBeforeLayoutEffect(() => {
     byKeyRef.current = {
       children: childrenByKey,
       offsets: offsetsByKey,
+      list: childList,
     };
   });
 
@@ -491,6 +573,7 @@ export const ChildNodeViews = memo(function ChildNodeViews({
       widgetChildren.push(child);
     },
     (childNode, outerDeco, innerDeco, offset, index) => {
+      const positional = !parentKeyNode.children[index];
       const keyNode = parentKeyNode.children[index] ?? {
         key: `${parentKeyNode.key}-${offset}`,
         // This fallback only occurs for text nodes split
@@ -507,13 +590,35 @@ export const ChildNodeViews = memo(function ChildNodeViews({
         offset >= composition.to ||
         end <= composition.from
       ) {
-        addNode(childNode, keyNode, outerDeco, innerDeco, offset, index);
+        addNode(
+          childNode,
+          // The key of the text that's being composed in stays with
+          // the composed text. And keys that are based on a position
+          // can end up on a different node, on the other side of that
+          // text, which would have React move it out of the way.
+          composition &&
+            composition.key != null &&
+            (positional || composition.key === keyNode.key)
+            ? {
+                ...keyNode,
+                key: `${keyNode.key}:${
+                  end <= composition.from ? "before" : "after"
+                }`,
+              }
+            : keyNode,
+          outerDeco,
+          innerDeco,
+          offset,
+          index
+        );
         return;
       }
 
       // This text overlaps with the text that the browser is
       // composing. Render the parts of it that stick out on either
-      // side, and nothing for the part that the composition owns.
+      // side. The part that the composition owns keeps rendering
+      // what it did, if we rendered the text node that it's in, and
+      // nothing if the browser created that.
       const cutFrom = Math.max(composition.from - offset, 0);
       const cutTo = Math.min(composition.to - offset, childNode.nodeSize);
       if (cutFrom > 0) {
@@ -526,7 +631,49 @@ export const ChildNodeViews = memo(function ChildNodeViews({
           -1
         );
       }
-      if (!childrenByKey.has(COMPOSITION_KEY)) {
+      const prevPinned =
+        composition.key == null
+          ? undefined
+          : byKeyRef.current.children.get(composition.key);
+      if (
+        composition.key != null &&
+        prevPinned &&
+        prevPinned.type === "node" &&
+        prevPinned.node.isText
+      ) {
+        if (!childrenByKey.has(composition.key)) {
+          const pinned: Pinned = prevPinned.pinned ?? {
+            node: prevPinned.node,
+            outerDeco: prevPinned.outerDeco,
+            groupKeys: groupKeysFor(
+              byKeyRef.current.list,
+              byKeyRef.current.list.indexOf(prevPinned)
+            ),
+          };
+          const child: ChildNode = {
+            type: "node",
+            keyNode: prevPinned.keyNode,
+            node: node.type.schema.text(
+              node.textBetween(composition.from, composition.to),
+              childNode.marks
+            ),
+            marks: prevPinned.marks,
+            innerDeco: prevPinned.innerDeco,
+            outerDeco: pinned.outerDeco,
+            index,
+            key: composition.key,
+            pinned,
+            groupKeys: pinned.groupKeys,
+          };
+          adjustWidgetMarksBack(widgetChildren, child);
+          const kept = areChildrenEqual(prevPinned, child) ? prevPinned : child;
+          offsetsByKey.set(child.key, composition.from);
+          childrenByKey.set(child.key, kept);
+          keysSeen.set(child.key, keysSeen.size);
+          lastNodeChild = kept;
+          widgetChildren = [];
+        }
+      } else if (!childrenByKey.has(COMPOSITION_KEY)) {
         const child: ChildComposition = {
           type: "composition",
           text: node.textBetween(composition.from, composition.to),
@@ -603,6 +750,8 @@ export const ChildNodeViews = memo(function ChildNodeViews({
       );
     }
   }
+
+  childList = children;
 
   const childElements = createChildElements(children);
 

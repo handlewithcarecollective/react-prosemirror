@@ -895,6 +895,9 @@ export class NodeViewDesc extends ViewDesc {
 }
 
 export class TextViewDesc extends NodeViewDesc {
+  /** The key of the React child that rendered this text. */
+  reactKey: string | null = null;
+
   constructor(
     parent: ViewDesc | undefined,
     children: ViewDesc[],

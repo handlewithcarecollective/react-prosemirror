@@ -156,6 +156,10 @@ export function useMarkViewDescription(
     const children = childrenRef.current;
 
     viewDesc.parent = parent;
+    // The mark view is positioned by its first child, and which child
+    // that is can change while the text that's being composed in
+    // holds it in place.
+    viewDesc.getPos = props.getPos;
 
     placeViewDesc(siblings, viewDesc);
 

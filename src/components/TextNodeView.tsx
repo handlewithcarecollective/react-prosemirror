@@ -51,14 +51,22 @@ type Props = {
   siblingsRef: MutableRefObject<ViewDesc[]>;
   parentRef: MutableRefObject<ViewDesc | undefined>;
   decorations: readonly Decoration[];
+  childKey: string;
+  /**
+   * What to draw, when that's not `node` and `decorations`. Set
+   * while the browser is composing in this text: its DOM is kept
+   * exactly as it was, by rendering what was rendered before.
+   */
+  rendered?: { node: Node; outerDeco: readonly Decoration[] };
 };
 
 export class TextNodeView extends Component<Props> {
   viewDescRef = createMutRef<TextViewDesc>();
 
   create() {
-    const { view, decorations, siblingsRef, parentRef, getPos, node } =
-      this.props;
+    const { view, siblingsRef, parentRef, getPos, node } = this.props;
+    const decorations =
+      this.props.rendered?.outerDeco ?? this.props.decorations;
     const dom = findDOMNode(this);
 
     if (!dom && !view.composing) return null;
@@ -85,6 +93,7 @@ export class TextNodeView extends Component<Props> {
       textNode
     );
 
+    viewDesc.reactKey = this.props.childKey;
     siblingsRef.current.push(viewDesc);
     siblingsRef.current.sort(sortViewDescs);
 
@@ -92,7 +101,9 @@ export class TextNodeView extends Component<Props> {
   }
 
   update() {
-    const { view, node, decorations } = this.props;
+    const { view, node } = this.props;
+    const decorations =
+      this.props.rendered?.outerDeco ?? this.props.decorations;
 
     if (!(view instanceof ReactEditorView)) return false;
 
@@ -129,6 +140,25 @@ export class TextNodeView extends Component<Props> {
       this.destroy();
       this.viewDescRef.current = this.create();
     }
+    if (this.viewDescRef.current) {
+      this.viewDescRef.current.reactKey = this.props.childKey;
+    }
+    this.syncText();
+  }
+
+  /**
+   * React only writes to a text node when the text that it renders
+   * changes. After a composition, during which the browser wrote to
+   * the text node, what was last rendered isn't necessarily what the
+   * text node holds.
+   */
+  syncText() {
+    const { view, node, rendered } = this.props;
+    if (rendered || view.composing) return;
+    const textNode = this.viewDescRef.current?.nodeDOM;
+    if (textNode && textNode.nodeValue !== node.text) {
+      textNode.nodeValue = node.text ?? "";
+    }
   }
 
   shouldComponentUpdate(nextProps: Props): boolean {
@@ -156,9 +186,12 @@ export class TextNodeView extends Component<Props> {
   }
 
   render() {
-    const { node, decorations } = this.props;
+    const { node, outerDeco } = this.props.rendered ?? {
+      node: this.props.node,
+      outerDeco: this.props.decorations,
+    };
 
-    return decorations.reduce(wrapInDeco, node.text as unknown as JSX.Element);
+    return outerDeco.reduce(wrapInDeco, node.text as unknown as JSX.Element);
   }
 }
 
