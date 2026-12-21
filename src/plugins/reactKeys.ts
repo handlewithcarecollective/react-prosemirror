@@ -138,7 +138,7 @@ export function reactKeys() {
                 ? value.keyTree
                 : buildKeyTree(
                     newState.doc,
-                    next.posToKey,
+                    value.posToKey,
                     next.freezeFrom,
                     next.keyTree
                   ),
