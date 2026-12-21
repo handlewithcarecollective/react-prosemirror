@@ -730,15 +730,13 @@ current position of the node in the document.
 
 `getPos` is only guaranteed to return the correct value for the current node in
 an effect or callback _It is only safe to use `getPos` in a callback or effect_
-— it may be stale or `NaN` (on the first render). It is _not_ safe to use in a
-render function, because changes to the node's position will not trigger a
-re-render of the node view component.
+— it may be stale or `NaN` (on the first render) in a render function.
 
 It’s best to avoid relying on the node’s position in the render function,
 because that will require that your node view component re-render on every
 update to the document. But if you have an infrequently used node, or small
 enough documents that you don't have to worry about this, you can use the
-`useNodePos` function to get an up-to-date node position after every document
+`useNodePos` hook to get an up-to-date node position after every document
 update.
 
 ### `useStopEvent`
@@ -847,6 +845,7 @@ component remounts.
 
 - [Migrating from v1 to v2](migration-guides/v2.md)
 - [Migrating from v2 to v3](migration-guides/v3.md)
+- [Migrating from v3 to v4](migration-guides/v4.md)
 
 ## Looking for someone to collaborate with?
 
