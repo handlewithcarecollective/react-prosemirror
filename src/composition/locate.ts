@@ -2,7 +2,7 @@ import { Transaction } from "prosemirror-state";
 
 import type { ReactEditorView } from "../ReactEditorView.js";
 import { DOMNode, domIndex, isElt, isText } from "../dom.js";
-import { reactKeysPluginKey } from "../plugins/reactKeys.js";
+import { reactKeysInternalKey } from "../plugins/reactKeys.js";
 import { CompositionViewDesc, TextViewDesc, ViewDesc } from "../viewdesc.js";
 
 import { CompositionRange, LEAF } from "./range.js";
@@ -164,7 +164,7 @@ export function locateComposition(
   // The composed text starts where the cursor was when the
   // composition started, and stays there. Updates to the
   // composition only change where it ends.
-  const prev = reactKeysPluginKey.getState(view.state)?.composition;
+  const prev = reactKeysInternalKey.getState(view.state)?.composition;
   const continued = !!prev && node == previous && prev.from == start;
   const oldFrom =
     (continued ? prev.activeFrom : view.state.selection.from) - start;

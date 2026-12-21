@@ -27,7 +27,7 @@ import {
 import { computeDocDeco } from "../decorations/computeDocDeco.js";
 import { viewDecorations } from "../decorations/viewDecorations.js";
 import { UseEditorOptions, useEditor } from "../hooks/useEditor.js";
-import { reactKeysPluginKey } from "../plugins/reactKeys.js";
+import { reactKeysInternalKey } from "../plugins/reactKeys.js";
 
 import {
   EditorStateSelectorsProvider,
@@ -122,7 +122,7 @@ function ProseMirrorInner({
   }, [markViewComponents, nodeViewComponents, nodeViewConstructors]);
 
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-  const keyTree = reactKeysPluginKey.getState(state)!.keyTree;
+  const keyTree = reactKeysInternalKey.getState(state)!.keyTree;
 
   const node = state.doc;
   const decorations = computeDocDeco(editor.view, staticView, editable);

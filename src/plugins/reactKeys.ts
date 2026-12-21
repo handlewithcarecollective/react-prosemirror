@@ -33,9 +33,21 @@ export interface KeyNode {
   composition: CompositionOffsets | null;
 }
 
+/**
+ * The part of the plugin's state that is public: the mapping between
+ * the positions of the nodes in the document and their React keys.
+ */
 export interface ReactKeysPluginState {
   posToKey: Map<number, string>;
   keyToPos: Map<string, number>;
+}
+
+/**
+ * The plugin's full state. Everything beyond the key mapping is an
+ * implementation detail of how the document is rendered, and can
+ * change in any release.
+ */
+export interface ReactKeysInternalState extends ReactKeysPluginState {
   keyTree: KeyNode;
   cursorWrapper: Decoration | null;
   /**
@@ -48,6 +60,10 @@ export interface ReactKeysPluginState {
 export const reactKeysPluginKey = new PluginKey<ReactKeysPluginState>(
   "@handlewithcare/react-prosemirror/reactKeys"
 );
+
+/** The same plugin key, with access to the plugin's full state. */
+export const reactKeysInternalKey =
+  reactKeysPluginKey as unknown as PluginKey<ReactKeysInternalState>;
 
 export type ReactKeysPluginMeta = { overrides?: Record<number, number> };
 
@@ -68,7 +84,7 @@ export function reactKeys() {
     key: reactKeysPluginKey,
     state: {
       init(_, state) {
-        const next: ReactKeysPluginState = {
+        const next: ReactKeysInternalState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
           keyTree: { key: "", children: [], composition: null },
@@ -113,7 +129,7 @@ export function reactKeys() {
         const composition =
           meta && "composition" in meta ? meta.composition : undefined;
 
-        const next: ReactKeysPluginState = {
+        const next: ReactKeysInternalState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
           keyTree: value.keyTree,
@@ -208,7 +224,7 @@ export function reactKeys() {
     },
     props: {
       decorations(state) {
-        const deco = reactKeysPluginKey.getState(state)?.cursorWrapper;
+        const deco = reactKeysInternalKey.getState(state)?.cursorWrapper;
 
         if (!deco) return DecorationSet.empty;
 
