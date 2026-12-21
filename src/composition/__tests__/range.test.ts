@@ -2,7 +2,11 @@
 import { Node, Schema } from "prosemirror-model";
 import { EditorState, Transaction } from "prosemirror-state";
 
-import { reactKeys, reactKeysPluginKey } from "../../plugins/reactKeys.js";
+import {
+  reactKeys,
+  reactKeysInternalKey,
+  reactKeysPluginKey,
+} from "../../plugins/reactKeys.js";
 import {
   CompositionRange,
   mapComposition,
@@ -221,7 +225,7 @@ describe("the react keys plugin, during a composition", () => {
       initial.tr.setMeta(reactKeysPluginKey, { composition: range })
     );
   }
-  const keys = (state: EditorState) => reactKeysPluginKey.getState(state)!;
+  const keys = (state: EditorState) => reactKeysInternalKey.getState(state)!;
 
   it("tracks the range, relative to the node that it's in", () => {
     const state = composing();

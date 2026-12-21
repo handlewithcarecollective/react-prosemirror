@@ -25,7 +25,9 @@ import React, { forwardRef, useEffect } from "react";
 import { describe, expect, it, onTestFailed } from "vitest";
 
 import { widget } from "../../decorations/ReactWidgetType.js";
-import { reactKeysPluginKey } from "../../plugins/reactKeys.js";
+import { useIsComposingIn } from "../../hooks/useIsComposingIn.js";
+import { reactKeysInternalKey } from "../../plugins/reactKeys.js";
+import { useMergedDOMRefs } from "../../refs.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
 import { WidgetViewComponentProps } from "../WidgetViewComponentProps.js";
 import { MarkViewComponentProps } from "../marks/MarkViewComponentProps.js";
@@ -920,6 +922,45 @@ describe("EditorView composition", () => {
     expectCleanDOM(pm, { markViewComponents: { em: Em } });
   });
 
+  it("tells node views whether they're being composed in", async () => {
+    const Paragraph = forwardRef<HTMLParagraphElement, NodeViewComponentProps>(
+      function Paragraph({ children, nodeProps, ...props }, ref) {
+        const composing = useIsComposingIn();
+        const mergedRef = useMergedDOMRefs(nodeProps.contentDOMRef, ref);
+        return (
+          <p {...props} ref={mergedRef} data-composing={composing}>
+            {children}
+          </p>
+        );
+      }
+    );
+
+    const { view: pm } = tempEditor({
+      doc: doc(p("one"), p("two<a> three")),
+      nodeViewComponents: { paragraph: Paragraph },
+    });
+    pm.focus();
+    const composing = () =>
+      Array.from(pm.dom.querySelectorAll("p"), (el) =>
+        el.getAttribute("data-composing")
+      );
+    expect(composing()).toEqual(["false", "false"]);
+
+    await compose("x");
+    expect(composing()).toEqual(["false", "true"]);
+
+    // The composition ends up in the second half of the split block
+    pm.dispatch(pm.state.tr.split(7));
+    expect(composing()).toEqual(["false", "false", "true"]);
+
+    await compose("xy");
+    await commit("xy");
+    await settle();
+
+    expect(pm.state.doc).toEqualNode(doc(p("one"), p("t"), p("woxy three")));
+    expect(composing()).toEqual(["false", "false", "false"]);
+  });
+
   it("handles compositions that rapidly follow each other", async () => {
     const { view: pm } = tempEditor({ doc: doc(p("one<a> two")) });
     pm.focus();
@@ -1048,7 +1089,7 @@ describe("EditorView composition", () => {
         const check = (step: string) => {
           trace.push(
             `${step}\n    ${pm.dom.innerHTML}\n    ${JSON.stringify(
-              reactKeysPluginKey.getState(pm.state)?.composition
+              reactKeysInternalKey.getState(pm.state)?.composition
             )}`
           );
           expect(docText(pm.state.doc), step).toBe(model);

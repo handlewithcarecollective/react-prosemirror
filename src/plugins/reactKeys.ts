@@ -33,11 +33,20 @@ export interface KeyNode {
   composition: CompositionOffsets | null;
 }
 
+/**
+ * The part of the plugin's state that is public: the mapping between
+ * the positions of the nodes in the document and their React keys.
+ */
 export interface ReactKeysPluginState {
   posToKey: Map<number, string>;
   keyToPos: Map<string, number>;
 }
 
+/**
+ * The plugin's full state. Everything beyond the key mapping is an
+ * implementation detail of how the document is rendered, and can
+ * change in any release.
+ */
 export interface ReactKeysInternalState extends ReactKeysPluginState {
   keyTree: KeyNode;
   cursorWrapper: Decoration | null;
@@ -51,6 +60,10 @@ export interface ReactKeysInternalState extends ReactKeysPluginState {
 export const reactKeysPluginKey = new PluginKey<ReactKeysInternalState>(
   "@handlewithcare/react-prosemirror/reactKeys"
 );
+
+/** The same plugin key, with access to the plugin's full state. */
+export const reactKeysInternalKey =
+  reactKeysPluginKey as unknown as PluginKey<ReactKeysInternalState>;
 
 export type ReactKeysPluginMeta = { overrides?: Record<number, number> };
 
@@ -211,7 +224,7 @@ export function reactKeys() {
     },
     props: {
       decorations(state) {
-        const deco = reactKeysPluginKey.getState(state)?.cursorWrapper;
+        const deco = reactKeysInternalKey.getState(state)?.cursorWrapper;
 
         if (!deco) return DecorationSet.empty;
 

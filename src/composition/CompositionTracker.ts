@@ -4,6 +4,7 @@ import type { ReactEditorView } from "../ReactEditorView.js";
 import { DOMNode } from "../dom.js";
 import {
   ReactKeysPluginMetaInternal,
+  reactKeysInternalKey,
   reactKeysPluginKey,
 } from "../plugins/reactKeys.js";
 import {
@@ -131,7 +132,7 @@ export class CompositionTracker {
     this.stop();
 
     if (!view.isDestroyed) {
-      const state = reactKeysPluginKey.getState(view.state);
+      const state = reactKeysInternalKey.getState(view.state);
       if (state?.composition || state?.cursorWrapper) {
         // Rendering without a composition range has React write the
         // final text, or mount its own text in place of the
@@ -213,7 +214,7 @@ export class CompositionTracker {
 
   private reconcile() {
     const { view } = this;
-    const range = reactKeysPluginKey.getState(view.state)?.composition;
+    const range = reactKeysInternalKey.getState(view.state)?.composition;
     const node = this.node;
 
     if (!range || !node || !node.isConnected) {
@@ -227,7 +228,7 @@ export class CompositionTracker {
 
     if (!this.trim(node, range) || !this.represent(node, range)) {
       this.abandon();
-      if (!reactKeysPluginKey.getState(view.state)?.composition) return;
+      if (!reactKeysInternalKey.getState(view.state)?.composition) return;
       // This runs in a layout effect, so React renders the result
       // before the browser gets to paint.
       view.dispatch(
@@ -271,7 +272,7 @@ export class CompositionTracker {
 
     const desc = (this.standIn = new CompositionViewDesc(
       parentDesc,
-      () => reactKeysPluginKey.getState(view.state)?.composition?.from ?? 0,
+      () => reactKeysInternalKey.getState(view.state)?.composition?.from ?? 0,
       node,
       node,
       view.state.doc.textBetween(range.from, range.to)
