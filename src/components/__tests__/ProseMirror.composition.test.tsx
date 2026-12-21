@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
+import { act } from "@testing-library/react";
 import { cdp } from "@vitest/browser/context";
 import { EditorState, Plugin, TextSelection } from "prosemirror-state";
 import {
@@ -21,7 +22,7 @@ import {
   // @ts-expect-error This is an internal export
   __endComposition,
 } from "prosemirror-view";
-import React, { forwardRef, useEffect } from "react";
+import React, { forwardRef, useEffect, useState } from "react";
 import { describe, expect, it, onTestFailed } from "vitest";
 
 import { widget } from "../../decorations/ReactWidgetType.js";
@@ -959,6 +960,83 @@ describe("EditorView composition", () => {
 
     expect(pm.state.doc).toEqualNode(doc(p("one"), p("t"), p("woxy three")));
     expect(composing()).toEqual(["false", "false", "false"]);
+  });
+
+  it("lets node views hold back changes until the composition is over", async () => {
+    // A prompt that shows up next to the content when it has a slash
+    // in it, but not while that slash is still being composed
+    const shown: boolean[] = [];
+    const Paragraph = forwardRef<HTMLDivElement, NodeViewComponentProps>(
+      function Paragraph({ children, nodeProps, ...props }, ref) {
+        const composing = useIsComposingIn();
+        const show = nodeProps.node.textContent.includes("/") && !composing;
+        shown.push(show);
+        return (
+          <div {...props} ref={ref}>
+            <p ref={nodeProps.contentDOMRef}>{children}</p>
+            {show ? <span contentEditable={false}>prompt</span> : null}
+          </div>
+        );
+      }
+    );
+
+    const { view: pm } = tempEditor({
+      doc: doc(p("<a>")),
+      nodeViewComponents: { paragraph: Paragraph },
+    });
+    pm.focus();
+    const count = countCompositions(pm.dom);
+
+    await compose("/");
+    await compose("/a");
+    await commit("/a");
+
+    // Not even in the render that first had the slash in it
+    expect(shown).not.toContain(true);
+    expect(pm.dom.querySelector("span")).toBeNull();
+
+    await settle();
+
+    expect(pm.state.doc).toEqualNode(doc(p("/a")));
+    expect(count).toEqual({ started: 1, ended: 1 });
+    expect(pm.dom.querySelector("span")).not.toBeNull();
+  });
+
+  it("isn't bothered by node views that render around their content", async () => {
+    let rerender: () => void = () => undefined;
+    const Paragraph = forwardRef<HTMLDivElement, NodeViewComponentProps>(
+      function Paragraph({ children, nodeProps, ...props }, ref) {
+        const [renders, setRenders] = useState(0);
+        rerender = () => setRenders((n) => n + 1);
+        return (
+          <div {...props} ref={ref}>
+            {renders % 2 ? <span contentEditable={false}>before</span> : null}
+            <p ref={nodeProps.contentDOMRef}>{children}</p>
+            <span contentEditable={false}>{renders}</span>
+          </div>
+        );
+      }
+    );
+
+    const { view: pm } = tempEditor({
+      doc: doc(p("one<a> two")),
+      nodeViewComponents: { paragraph: Paragraph },
+    });
+    pm.focus();
+    const count = countCompositions(pm.dom);
+
+    await compose("x");
+    act(() => rerender());
+    await compose("xy");
+    act(() => rerender());
+    await commit("xy");
+    await settle();
+
+    expect(pm.state.doc).toEqualNode(doc(p("onexy two")));
+    expect(count).toEqual({ started: 1, ended: 1 });
+    expect(pm.dom.innerHTML).toBe(
+      '<div><p>onexy two</p><span contenteditable="false">2</span></div>'
+    );
   });
 
   it("handles compositions that rapidly follow each other", async () => {
