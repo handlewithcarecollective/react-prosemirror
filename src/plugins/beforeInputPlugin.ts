@@ -96,10 +96,7 @@ const observeOptions = {
   subtree: true,
 };
 
-/**
- * Undo a list of DOM mutations, restoring the DOM to the state it
- * was in before the first of them was made.
- */
+/** Undo DOM mutations, newest first. */
 function revertMutations(records: MutationRecord[]) {
   for (let i = records.length - 1; i >= 0; i--) {
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -145,41 +142,27 @@ export function beforeInputPlugin() {
   let observer: MutationObserver | null = null;
   let preCompositionSnapshot: Fragment | null = null;
 
-  // Chrome on Android dispatches deleteContentBackward beforeinput events
-  // that claim to be cancelable, but for which preventDefault() does
-  // nothing: the browser goes on to mutate the DOM and dispatch an input
-  // event regardless (https://issues.chromium.org/issues/528500162). This
-  // happens, for example, when GBoard replaces a word with a suggestion.
-  //
-  // We've already applied the deletion to the editor state (and React has
-  // already updated the DOM to match) by the time the browser makes its own
-  // change, so anything that it does to the DOM is unwanted, and leaves the
-  // DOM out of sync with what React believes it rendered. To work around
-  // this, we watch for mutations made between the beforeinput event and the
-  // corresponding input event, and revert them.
-  //
-  // Only the browser's own mutations may be reverted. Other beforeinput
-  // listeners that run after ours, and microtasks queued while handling the
-  // event, can cause React to re-render parts of the editor (for example, a
-  // node view component with local state), and undoing those would corrupt
-  // React's view of the DOM. The last script to run before the browser's
-  // default action is the microtask checkpoint that follows the final
-  // listener, so we discard everything recorded up to a microtask queued
-  // from a listener on the window, which is the last stop for the event.
+  // Chrome on Android ignores preventDefault() on some deleteContentBackward
+  // events (https://issues.chromium.org/issues/528500162), e.g. when GBoard
+  // swaps in a suggestion. We've already applied the deletion ourselves, so
+  // we record the browser's DOM mutations and revert them on its input event.
   let uncancelableDelete: {
     observer: MutationObserver;
     records: MutationRecord[];
     timeout: ReturnType<typeof setTimeout>;
     win: Window | null;
     onWindowBeforeInput: () => void;
+    onWindowInput: (event: Event) => void;
   } | null = null;
 
   function stopWatchingUncancelableDelete() {
     if (!uncancelableDelete) return;
-    const { observer, timeout, win, onWindowBeforeInput } = uncancelableDelete;
+    const { observer, timeout, win, onWindowBeforeInput, onWindowInput } =
+      uncancelableDelete;
     observer.disconnect();
     clearTimeout(timeout);
     win?.removeEventListener("beforeinput", onWindowBeforeInput);
+    win?.removeEventListener("input", onWindowInput, true);
     uncancelableDelete = null;
   }
 
@@ -193,6 +176,7 @@ export function beforeInputPlugin() {
   function watchUncancelableDelete(view: ReactEditorView) {
     stopWatchingUncancelableDelete();
     const mutationObserver = new MutationObserver((records) => {
+      // Delivered records no longer show up in takeRecords()
       watching.records.push(...records);
     });
     mutationObserver.observe(view.dom, observeOptions);
@@ -200,24 +184,40 @@ export function beforeInputPlugin() {
     const watching = {
       observer: mutationObserver,
       records: [] as MutationRecord[],
-      // If the browser respected preventDefault(), there won't be an
-      // input event. The default action and the input event are both
-      // synchronous with the beforeinput event, so if we haven't seen
-      // one by the next task, it's not coming.
+      // If preventDefault() worked, no input event will follow, so we
+      // have to stop watching ourselves
       timeout: setTimeout(stopWatchingUncancelableDelete, 0),
       win: view.dom.ownerDocument.defaultView,
+      // The last task to run before the browser's default action, so
+      // anything recorded until now is React's, not the browser's,
+      // and we should discard it
       onWindowBeforeInput() {
         queueMicrotask(() => {
           if (uncancelableDelete !== watching) return;
           takeUncancelableDeleteRecords();
         });
       },
+      // Capturing on the window runs before any other input listener
+      onWindowInput(event: Event) {
+        if (uncancelableDelete !== watching) return;
+        const records = takeUncancelableDeleteRecords();
+        stopWatchingUncancelableDelete();
+
+        if (
+          !view.dom.contains(event.target as DOMNode | null) ||
+          (event as InputEvent).inputType !== "deleteContentBackward" ||
+          !records.length
+        ) {
+          return;
+        }
+
+        revertMutations(records);
+        // The browser moved the selection, too
+        view.domSel.sync(true);
+      },
     };
     uncancelableDelete = watching;
 
-    // If something stops the event from propagating this far, we
-    // fall back to only discarding the mutations from editor updates
-    // (see the plugin view below).
     watching.win?.addEventListener(
       "beforeinput",
       watching.onWindowBeforeInput,
@@ -225,6 +225,7 @@ export function beforeInputPlugin() {
         once: true,
       }
     );
+    watching.win?.addEventListener("input", watching.onWindowInput, true);
   }
 
   function teardownComposition(view: ReactEditorView) {
@@ -292,9 +293,8 @@ export function beforeInputPlugin() {
             teardownComposition(view);
           }
 
-          // Any mutations recorded up to this point were made by
-          // React while rendering this update, not by the browser,
-          // so clear them
+          // Don't revert React's renders, in case beforeinput
+          // never reached the window listener
           takeUncancelableDeleteRecords();
         },
         destroy() {
@@ -420,25 +420,6 @@ export function beforeInputPlugin() {
           teardownCompositionAndUnfreeze(view);
           return false;
         },
-        input(view, event) {
-          if (!uncancelableDelete) return false;
-
-          const records = takeUncancelableDeleteRecords();
-          stopWatchingUncancelableDelete();
-
-          if (
-            !(view instanceof ReactEditorView) ||
-            (event as InputEvent).inputType !== "deleteContentBackward" ||
-            !records.length
-          ) {
-            return false;
-          }
-
-          revertMutations(records);
-          // The browser will also have moved the DOM selection
-          view.domSel.sync(true);
-          return false;
-        },
         beforeinput(view, event) {
           stopWatchingUncancelableDelete();
           if (event.inputType !== "insertFromComposition") {
@@ -548,9 +529,7 @@ export function beforeInputPlugin() {
                 browser.android &&
                 event.inputType === "deleteContentBackward" &&
                 view instanceof ReactEditorView &&
-                // During a composition, the browser owns the DOM in the
-                // composing block, and we read its changes back into the
-                // state, so there's nothing to revert.
+                // The browser owns the DOM during compositions
                 !view.composing
               ) {
                 watchUncancelableDelete(view);

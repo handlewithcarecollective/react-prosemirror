@@ -138,6 +138,56 @@ describe("ProseMirror Mobile", () => {
       expect(paragraph.textContent).toBe("Hello ld");
     });
 
+    it("reverts changes when an earlier input listener updates the editor", async () => {
+      const { view } = tempEditor({ doc: doc(p("Hello world"), p("x")) });
+      view.focus();
+
+      const paragraph = view.dom.querySelector("p")!;
+      const text = paragraph.firstChild as Text;
+      await dispatchDeleteContentBackward(view, text, 6, text, 9);
+
+      text.deleteData(3, 3);
+
+      // Runs before the editor's input listener, and re-renders the editor
+      // after the browser's mutation
+      const onInput = () => {
+        view.dispatch(
+          view.state.tr.insertText("y", view.state.doc.content.size - 1)
+        );
+      };
+      document.addEventListener("input", onInput, true);
+      try {
+        dispatchInput(view);
+      } finally {
+        document.removeEventListener("input", onInput, true);
+      }
+
+      expect(view.state.doc).toEqualNode(doc(p("Hello ld"), p("xy")));
+      expect(paragraph.textContent).toBe("Hello ld");
+      expect(view.dom.textContent).toBe("Hello ldxy");
+    });
+
+    it("reverts changes when beforeinput doesn't reach the window", async () => {
+      const { view } = tempEditor({ doc: doc(p("Hello world")) });
+      view.focus();
+
+      const paragraph = view.dom.querySelector("p")!;
+      const text = paragraph.firstChild as Text;
+
+      const stop = (event: Event) => event.stopPropagation();
+      document.addEventListener("beforeinput", stop);
+      try {
+        await dispatchDeleteContentBackward(view, text, 6, text, 9);
+      } finally {
+        document.removeEventListener("beforeinput", stop);
+      }
+
+      text.deleteData(3, 3);
+      dispatchInput(view);
+
+      expect(paragraph.textContent).toBe("Hello ld");
+    });
+
     it("keeps React updates made while handling the event", async () => {
       let setCount: (count: number) => void = () => {
         throw new Error("Paragraph was not rendered");
