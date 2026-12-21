@@ -18,12 +18,15 @@ export interface KeyNode {
 export interface ReactKeysPluginState {
   posToKey: Map<number, string>;
   keyToPos: Map<string, number>;
+}
+
+export interface ReactKeysInternalState extends ReactKeysPluginState {
   keyTree: KeyNode;
   cursorWrapper: Decoration | null;
   freezeFrom: number | null;
 }
 
-export const reactKeysPluginKey = new PluginKey<ReactKeysPluginState>(
+export const reactKeysPluginKey = new PluginKey<ReactKeysInternalState>(
   "@handlewithcare/react-prosemirror/reactKeys"
 );
 
@@ -46,7 +49,7 @@ export function reactKeys() {
     key: reactKeysPluginKey,
     state: {
       init(_, state) {
-        const next: ReactKeysPluginState = {
+        const next: ReactKeysInternalState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
           keyTree: { key: "", children: [], frozen: false },
@@ -91,7 +94,7 @@ export function reactKeys() {
         const freezeFrom =
           meta && "freezeFrom" in meta ? meta.freezeFrom : undefined;
 
-        const next: ReactKeysPluginState = {
+        const next: ReactKeysInternalState = {
           posToKey: new Map<number, string>(),
           keyToPos: new Map<string, number>(),
           keyTree: value.keyTree,
