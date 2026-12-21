@@ -336,6 +336,64 @@ describe("EditorView composition", () => {
     expect(pm.state.doc).toEqualNode(doc(p(em("abc"))));
   });
 
+  // Safari commits a composition by deleting the composed text (along
+  // with the cursor wrapper's mark, here) and inserting the final
+  // text somewhere else, as two separate changes. Reading the first
+  // of those puts the stored marks back, which makes prosemirror-view
+  // decide that the composition is over. These replay what Safari
+  // does to the DOM.
+  for (const inserts of ["into the text before it", "as a new text node"]) {
+    it(`handles a composition with stored marks being committed ${inserts}`, async () => {
+      const { view: pm } = tempEditor({ doc: doc(p("something.<a>")) });
+      pm.dispatch(pm.state.tr.addStoredMark(schema.marks.strong!.create()));
+      pm.focus();
+      const block = pm.dom.querySelector("p")!;
+      const domSel = document.getSelection()!;
+      const read = async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      };
+
+      pm.dom.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true })
+      );
+      const composed = document.createTextNode("n");
+      block.querySelector("strong")!.appendChild(composed);
+      block.querySelector("br")?.remove();
+      domSel.collapse(composed, 1);
+      await read();
+      composed.nodeValue = "ni";
+      domSel.collapse(composed, 2);
+      await read();
+      expect(pm.state.doc).toEqualNode(doc(p("something.", strong("ni"))));
+
+      composed.remove();
+      block.querySelector("strong")?.remove();
+      const before = block.lastChild as Text;
+      domSel.collapse(before, before.length);
+      await read();
+      expect(pm.state.doc).toEqualNode(doc(p("something.")));
+
+      if (inserts == "into the text before it") {
+        before.appendData("你");
+        domSel.collapse(before, before.length);
+      } else {
+        const text = document.createTextNode("你");
+        block.appendChild(text);
+        domSel.collapse(text, 1);
+      }
+      await read();
+      pm.dom.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true, data: "你" })
+      );
+      await settle();
+
+      expect(pm.state.doc).toEqualNode(doc(p("something.", strong("你"))));
+      expect(pm.dom.innerHTML).toBe("<p>something.<strong>你</strong></p>");
+      expect(pm.composing).toBe(false);
+    });
+  }
+
   it("handles composition in a multi-child mark with a cursor wrapper", async () => {
     const { view: pm } = tempEditor({
       doc: doc(p("one ", em("two<a>", strong(" three")))),
