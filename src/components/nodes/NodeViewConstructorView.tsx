@@ -11,12 +11,14 @@ import { ChildDescriptionsContext } from "../../contexts/ChildDescriptionsContex
 import { DOMNode } from "../../dom.js";
 import { useForceUpdate } from "../../hooks/useForceUpdate.js";
 import { useNodeViewDescription } from "../../hooks/useNodeViewDescription.js";
+import { KeyNode } from "../../plugins/reactKeys.js";
 import { ChildNodeViews, wrapInDeco } from "../ChildNodeViews.js";
 
 interface Props {
   constructor: NodeViewConstructor;
   node: Node;
   getPos: () => number;
+  keyNode: KeyNode;
   innerDeco: DecorationSource;
   outerDeco: readonly Decoration[];
 }
@@ -25,6 +27,7 @@ export const NodeViewConstructorView = memo(function NodeViewConstructorView({
   constructor,
   node,
   getPos,
+  keyNode,
   innerDeco,
   outerDeco,
 }: Props) {
@@ -117,6 +120,7 @@ export const NodeViewConstructorView = memo(function NodeViewConstructorView({
       ? createPortal(
           <ChildDescriptionsContext.Provider value={childContextValue}>
             <ChildNodeViews
+              keyNode={keyNode}
               getPos={getPos}
               node={node}
               innerDecorations={innerDeco}

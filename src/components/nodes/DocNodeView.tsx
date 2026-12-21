@@ -12,10 +12,10 @@ import React, {
 } from "react";
 
 import { ChildDescriptionsContext } from "../../contexts/ChildDescriptionsContext.js";
-import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
 import { useIsEditorFocused } from "../../hooks/useIsEditorFocused.js";
 import { useNodeViewDescription } from "../../hooks/useNodeViewDescription.js";
 import { useRemoveHideSelectionOnSelectionChange } from "../../hooks/useRemoveHideSelectionOnSelectionChange.js";
+import { KeyNode } from "../../plugins/reactKeys.js";
 import { ChildNodeViews, wrapInDeco } from "../ChildNodeViews.js";
 
 export interface DocNodeViewProps extends Omit<HTMLProps<HTMLElement>, "as"> {
@@ -24,6 +24,8 @@ export interface DocNodeViewProps extends Omit<HTMLProps<HTMLElement>, "as"> {
   getPos: () => number;
   decorations: readonly Decoration[];
   innerDecorations: DecorationSource;
+  keyTree: KeyNode;
+  isSelectionVisible: boolean;
   setMount: (mount: HTMLElement | null) => void;
 }
 
@@ -36,6 +38,8 @@ export const DocNodeView = memo(
       decorations,
       innerDecorations,
       setMount,
+      keyTree,
+      isSelectionVisible,
       ...elementProps
     },
     ref
@@ -44,9 +48,6 @@ export const DocNodeView = memo(
     useImperativeHandle(ref, () => innerRef.current as HTMLElement);
     useImperativeHandle(setMount, () => innerRef.current as HTMLElement);
 
-    const isSelectionVisible = useEditorStateSelector(
-      (state) => state.selection.visible
-    );
     const isEditorFocused = useIsEditorFocused();
 
     useRemoveHideSelectionOnSelectionChange(isSelectionVisible);
@@ -84,6 +85,7 @@ export const DocNodeView = memo(
           getPos={getPos}
           node={node}
           innerDecorations={innerDecorations}
+          keyNode={keyTree}
         />
       </ChildDescriptionsContext.Provider>
     );

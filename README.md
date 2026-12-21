@@ -728,11 +728,11 @@ Like prosemirror-view’s `NodeViewConstructor` API, React ProseMirror passes a
 `getPos` function to all node view components. This function will return the
 current position of the node in the document.
 
-`getPos` is guaranteed to always return the correct value for the current node,
-but it will not subscribe a node view component to updates to its position. This
-means that _it is only safe to use `getPos` in a callback or effect_. It is
-_not_ safe to use in a render function, because changes to the node's position
-will not trigger a re-render of the node view component.
+`getPos` is only guaranteed to return the correct value for the current node in
+an effect or callback _It is only safe to use `getPos` in a callback or effect_
+— it may be stale or `NaN` (on the first render). It is _not_ safe to use in a
+render function, because changes to the node's position will not trigger a
+re-render of the node view component.
 
 It’s best to avoid relying on the node’s position in the render function,
 because that will require that your node view component re-render on every

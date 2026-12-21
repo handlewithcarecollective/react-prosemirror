@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-non-null-assertion */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { userEvent } from "@vitest/browser/context";
 import { Schema } from "prosemirror-model";
 import { EditorState, Plugin } from "prosemirror-state";
@@ -15,10 +15,18 @@ import {
   ul,
 } from "prosemirror-test-builder";
 import { EditorView } from "prosemirror-view";
-import React, { forwardRef, useEffect, useState } from "react";
+import React, {
+  Suspense,
+  forwardRef,
+  startTransition,
+  useEffect,
+  useReducer,
+  useState,
+} from "react";
 import { describe, expect, it } from "vitest";
 
 import { useEditorEffect } from "../../hooks/useEditorEffect.js";
+import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
 import { useStopEvent } from "../../hooks/useStopEvent.js";
 import { reactKeys } from "../../plugins/reactKeys.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
@@ -382,5 +390,172 @@ describe("ProseMirror", () => {
     secondView!.dom.focus();
     expect(firstFocusHandlerCalled).toBe(0);
     expect(secondFocusHandlerCalled).toBe(1);
+  });
+
+  // React is allowed to start rendering an update and then abandon it without
+  // committing (an interrupted or suspended transition, for example). Nothing
+  // observable outside of render may change until the update commits: the
+  // EditorView, node positions, and selector values all have to keep
+  // describing the document that is actually in the DOM.
+  describe("when a render is abandoned before it commits", () => {
+    function setup() {
+      const initialState = EditorState.create({
+        doc: doc(p("one"), p("two")),
+        schema,
+        plugins: [reactKeys()],
+      });
+
+      const never = new Promise<never>(() => {
+        // Never resolves, so a render that waits on it never commits.
+      });
+
+      const harness = {
+        initialState,
+        view: null as EditorView | null,
+        getPosByText: new Map<string, () => number>(),
+        suspend: false,
+        setEditorState: null as unknown as (state: EditorState) => void,
+        setEditable: null as unknown as (editable: boolean) => void,
+        rerenderSelected: null as unknown as () => void,
+        /**
+         * Start rendering an update in a transition. The update suspends
+         * after the whole editor has rendered, so React throws the render
+         * away and keeps showing the previous commit.
+         */
+        async abandon(update: () => void) {
+          harness.suspend = true;
+          await act(async () => {
+            startTransition(update);
+          });
+        },
+      };
+
+      const Paragraph = forwardRef<
+        HTMLParagraphElement | null,
+        NodeViewComponentProps
+      >(function Paragraph({ children, nodeProps, ...props }, ref) {
+        harness.getPosByText.set(nodeProps.node.textContent, nodeProps.getPos);
+        return (
+          <p ref={ref} {...props}>
+            {children}
+          </p>
+        );
+      });
+
+      function CaptureView() {
+        useEditorEffect((view) => {
+          harness.view = view;
+        });
+        return null;
+      }
+
+      function Selected() {
+        const text = useEditorStateSelector((state) => state.doc.textContent);
+        const [, rerender] = useReducer((x: number) => x + 1, 0);
+        harness.rerenderSelected = rerender;
+        return <span data-testid="selected">{text}</span>;
+      }
+
+      // Rendered last, so that everything else in the editor has already
+      // rendered with the new props by the time the render is abandoned.
+      function Suspender() {
+        if (harness.suspend) throw never;
+        return null;
+      }
+
+      const nodeViewComponents = { paragraph: Paragraph };
+
+      function TestEditor() {
+        const [editorState, setEditorState] = useState(initialState);
+        const [editable, setEditable] = useState(true);
+        harness.setEditorState = setEditorState;
+        harness.setEditable = setEditable;
+
+        return (
+          <Suspense fallback={null}>
+            <ProseMirror
+              state={editorState}
+              editable={() => editable}
+              nodeViewComponents={nodeViewComponents}
+            >
+              <CaptureView />
+              <ProseMirrorDoc data-testid="editor" />
+              <Selected />
+              <Suspender />
+            </ProseMirror>
+          </Suspense>
+        );
+      }
+
+      render(<TestEditor />);
+
+      return harness;
+    }
+
+    it("keeps getPos in sync with the committed document", async () => {
+      const harness = setup();
+      const getPos = harness.getPosByText.get("two")!;
+      expect(getPos()).toBe(5);
+
+      await harness.abandon(() => {
+        harness.setEditorState(
+          harness.initialState.apply(harness.initialState.tr.insertText("!", 1))
+        );
+      });
+
+      // The insertion never made it to the DOM...
+      expect(screen.getByTestId("editor").textContent).toBe("onetwo");
+      // ... so the second paragraph hasn't moved.
+      expect(getPos()).toBe(5);
+    });
+
+    it("keeps the EditorView state in sync with the committed document", async () => {
+      const harness = setup();
+      const view = harness.view!;
+      expect(view.state).toBe(harness.initialState);
+
+      await harness.abandon(() => {
+        harness.setEditorState(
+          harness.initialState.apply(harness.initialState.tr.insertText("!", 1))
+        );
+      });
+
+      expect(screen.getByTestId("editor").textContent).toBe("onetwo");
+      expect(view.state.doc.textContent).toBe("onetwo");
+      expect(view.state).toBe(harness.initialState);
+    });
+
+    it("keeps the EditorView props in sync with the committed props", async () => {
+      const harness = setup();
+      const view = harness.view!;
+      expect(view.editable).toBe(true);
+
+      await harness.abandon(() => {
+        harness.setEditable(false);
+      });
+
+      expect(screen.getByTestId("editor").contentEditable).toBe("true");
+      expect(view.editable).toBe(true);
+    });
+
+    it("keeps editor state selectors in sync with the committed state", async () => {
+      const harness = setup();
+      expect(screen.getByTestId("selected").textContent).toBe("onetwo");
+
+      await harness.abandon(() => {
+        harness.setEditorState(
+          harness.initialState.apply(harness.initialState.tr.insertText("!", 1))
+        );
+      });
+
+      // An unrelated update re-renders the subscriber on its own, while the
+      // abandoned update is still pending.
+      await act(async () => {
+        harness.rerenderSelected();
+      });
+
+      expect(screen.getByTestId("editor").textContent).toBe("onetwo");
+      expect(screen.getByTestId("selected").textContent).toBe("onetwo");
+    });
   });
 });

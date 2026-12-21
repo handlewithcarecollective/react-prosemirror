@@ -27,12 +27,14 @@ import {
 import { useForceUpdate } from "../../hooks/useForceUpdate.js";
 import { useNodeViewDescription } from "../../hooks/useNodeViewDescription.js";
 import { useSetDom } from "../../hooks/useSetDom.js";
+import { KeyNode } from "../../plugins/reactKeys.js";
 import { ChildNodeViews, wrapInDeco } from "../ChildNodeViews.js";
 import { NodeViewComponentProps } from "../nodes/NodeViewComponentProps.js";
 
 type Props = {
   component: ComponentType<NodeViewComponentProps>;
   outerDeco: readonly Decoration[];
+  keyNode: KeyNode;
   getPos: () => number;
   node: Node;
   innerDeco: DecorationSource;
@@ -42,6 +44,7 @@ export const ReactNodeView = memo(function ReactNodeView({
   component: Component,
   outerDeco,
   getPos,
+  keyNode,
   node,
   innerDeco,
 }: Props) {
@@ -192,7 +195,12 @@ export const ReactNodeView = memo(function ReactNodeView({
   } satisfies NodeViewComponentProps;
 
   const children = !node.isLeaf ? (
-    <ChildNodeViews getPos={getPos} node={node} innerDecorations={innerDeco} />
+    <ChildNodeViews
+      getPos={getPos}
+      keyNode={keyNode}
+      node={node}
+      innerDecorations={innerDeco}
+    />
   ) : null;
 
   const element = cloneElement(

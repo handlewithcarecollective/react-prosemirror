@@ -16,8 +16,7 @@ import React, {
 } from "react";
 
 import { NodeViewContext } from "../../contexts/NodeViewContext.js";
-import { useEditorStateSelector } from "../../hooks/useEditorStateSelector.js";
-import { reactKeysPluginKey } from "../../plugins/reactKeys.js";
+import { KeyNode } from "../../plugins/reactKeys.js";
 
 import { DefaultNodeView } from "./DefaultNodeView.js";
 import { NodeViewComponentProps } from "./NodeViewComponentProps.js";
@@ -26,6 +25,7 @@ import { ReactNodeView } from "./ReactNodeView.js";
 
 type Props = {
   node: Node;
+  keyNode: KeyNode;
   getPos: () => number;
   outerDeco: readonly Decoration[];
   innerDeco: DecorationSource;
@@ -37,9 +37,6 @@ export const NodeView = memo(function NodeView({
   ...props
 }: Props) {
   const renderRef = useRef<JSX.Element | null>(null);
-  const frozen = useEditorStateSelector(
-    (state) => reactKeysPluginKey.getState(state)?.freezeFrom === props.getPos()
-  );
   const { components, constructors } = useContext(NodeViewContext);
 
   const committedFrozenRef = useRef(false);
@@ -70,29 +67,32 @@ export const NodeView = memo(function NodeView({
   // leave the frozen state: `committedFrozenRef` still reflects the previous
   // commit, so we keep returning the exact same cached element reference.
   const protecting =
-    (frozen || committedFrozenRef.current) && renderRef.current != null;
+    (props.keyNode.frozen || committedFrozenRef.current) &&
+    renderRef.current != null;
 
-  if (!protecting) {
-    renderRef.current = (
-      <GetPosContext.Provider value={props.getPos}>
-        <Component {...props} />
-      </GetPosContext.Provider>
-    );
-  }
+  const render = protecting ? (
+    renderRef.current
+  ) : (
+    <NodeKeyContext.Provider value={props.keyNode.key}>
+      <Component {...props} />
+    </NodeKeyContext.Provider>
+  );
+
+  useLayoutEffect(() => {
+    renderRef.current = render;
+  });
 
   useLayoutEffect(() => {
     const wasFrozen = committedFrozenRef.current;
-    committedFrozenRef.current = frozen;
+    committedFrozenRef.current = props.keyNode.frozen;
 
-    if (wasFrozen && !frozen) forceRemount();
-  }, [frozen, forceRemount]);
+    if (wasFrozen && !props.keyNode.frozen) forceRemount();
+  }, [forceRemount, props.keyNode.frozen]);
 
-  return renderRef.current;
+  return render;
 });
 
-export const GetPosContext = createContext<() => number>(
-  null as unknown as () => number
-);
+export const NodeKeyContext = createContext<string>(null as unknown as string);
 
 export function RemountableNodeView(props: Omit<Props, "forceRemount">) {
   const [key, forceRemount] = useReducer((x) => x + 1, 0);

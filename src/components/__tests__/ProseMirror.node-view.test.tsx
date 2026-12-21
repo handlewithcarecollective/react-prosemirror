@@ -9,10 +9,11 @@ import {
   DecorationSet,
   ViewMutationRecord,
 } from "prosemirror-view";
-import React, { forwardRef, useEffect, useState } from "react";
+import React, { forwardRef, useEffect, useLayoutEffect, useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import { useEditorState } from "../../hooks/useEditorState.js";
+import { useNodePos } from "../../hooks/useNodePos.js";
 import { useStopEvent } from "../../hooks/useStopEvent.js";
 import { useMergedDOMRefs } from "../../refs.js";
 import {
@@ -335,7 +336,7 @@ describe("nodeViewComponents prop", () => {
             // trigger a re-render on every update, otherwise we won't
             // re-render when an updated doesn't directly affect us
             useEditorState();
-            pos = nodeProps.getPos();
+            pos = useNodePos();
             return <br {...props} ref={ref} />;
           }
         ),
@@ -604,7 +605,9 @@ describe("markViewComponents prop", () => {
           // trigger a re-render on every update, otherwise we won't
           // re-render when an updated doesn't directly affect us
           useEditorState();
-          pos = markProps.getPos();
+          useLayoutEffect(() => {
+            pos = markProps.getPos();
+          });
           return <strong {...props} ref={ref} />;
         }),
       },
