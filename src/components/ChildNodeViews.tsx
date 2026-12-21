@@ -472,7 +472,18 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   let widgetChildren: Array<ChildNativeWidget | ChildWidget> = [];
   let lastNodeChild: ChildNode | null = null;
 
-  const composition = parentKeyNode.composition;
+  // While the browser is composing in text that we rendered, that
+  // text is held in place. That takes knowing what it rendered
+  // before. If we don't (because all of this was just mounted, which
+  // means that the text node that was being composed in is gone),
+  // there's nothing left to protect.
+  let composition = parentKeyNode.composition;
+  if (composition && composition.key != null) {
+    const pinned = byKeyRef.current.children.get(composition.key);
+    if (!pinned || pinned.type !== "node" || !pinned.node.isText) {
+      composition = null;
+    }
+  }
 
   function addNode(
     childNode: Node,

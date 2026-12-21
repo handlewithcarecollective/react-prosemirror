@@ -124,15 +124,18 @@ export function compositionPlugin() {
             view.domSel.sync(true);
           }
 
-          // The node whose content the composition is happening in.
-          // The browser is going to change its DOM, and we need to
-          // know how.
+          // The DOM that holds the content that the composition is
+          // happening in. The browser is going to change it, and we
+          // need to know how. (Whatever else the node's view renders
+          // around its content is none of the composition's business.)
           const $pos = view.state.selection.$from;
-          const parentDOM = $pos.depth ? view.nodeDOM($pos.before()) : view.dom;
-          if (!parentDOM) return false;
+          const contentDOM = $pos.depth
+            ? view.docView.descAt($pos.before())?.contentDOM
+            : view.dom;
+          if (!contentDOM) return false;
 
           view.input.composing = true;
-          view.composition.start(parentDOM);
+          view.composition.start(contentDOM);
 
           return true;
         },
