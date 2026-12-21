@@ -18,6 +18,7 @@ export function createNodeKey() {
 export interface CompositionOffsets {
   from: number;
   to: number;
+  key: string | null;
 }
 
 export interface KeyNode {
@@ -41,6 +42,14 @@ export interface CompositionRange {
    */
   activeFrom: number;
   activeTo: number;
+  /**
+   * The React key of the rendered text that the composition is
+   * happening in. That text stays mounted, and keeps rendering what
+   * it rendered when the composition started. Null when the browser
+   * is composing in a text node of its own, in which case nothing is
+   * rendered for the range.
+   */
+  key: string | null;
 }
 
 export interface ReactKeysPluginState {
@@ -67,11 +76,6 @@ export type ReactKeysPluginMeta = { overrides?: Record<number, number> };
 export type ReactKeysPluginMetaInternal = ReactKeysPluginMeta & {
   cursorWrapper?: Decoration | null;
   composition?: CompositionRange | null;
-  /**
-   * A range of the (new) document whose nodes should be assigned
-   * fresh keys, forcing React to remount them.
-   */
-  rekey?: { from: number; to: number };
 };
 
 const LEAF = "\ufffc";
@@ -128,7 +132,14 @@ function mapComposition(
 
   const from = Math.min(tr.mapping.map(range.from, 1), activeFrom);
   const to = Math.max(tr.mapping.map(range.to, -1), activeTo);
-  const whole = validComposition(newDoc, { from, to, activeFrom, activeTo });
+  const key = range.key;
+  const whole = validComposition(newDoc, {
+    from,
+    to,
+    activeFrom,
+    activeTo,
+    key,
+  });
   if (whole && text(newDoc, from, to) === text(oldDoc, range.from, range.to)) {
     return whole;
   }
@@ -138,6 +149,7 @@ function mapComposition(
     to: activeTo,
     activeFrom,
     activeTo,
+    key,
   });
 }
 
@@ -197,8 +209,6 @@ export function reactKeys() {
 
         const composition =
           meta && "composition" in meta ? meta.composition : undefined;
-
-        const rekey = meta && "rekey" in meta ? meta.rekey : undefined;
 
         const next: ReactKeysInternalState = {
           posToKey: new Map<number, string>(),
@@ -261,7 +271,6 @@ export function reactKeys() {
               : { pos: override, deleted: false };
 
           if (deleted) continue;
-          if (rekey && newPos >= rekey.from && newPos < rekey.to) continue;
 
           next.posToKey.set(newPos, key);
           next.keyToPos.set(key, newPos);
@@ -365,6 +374,7 @@ function buildKeyTree(
     return {
       from: composition.from - compositionStart,
       to: composition.to - compositionStart,
+      key: composition.key,
     };
   }
 
@@ -372,7 +382,10 @@ function buildKeyTree(
     a: CompositionOffsets | null,
     b: CompositionOffsets | null
   ) {
-    return a === b || (!!a && !!b && a.from === b.from && a.to === b.to);
+    return (
+      a === b ||
+      (!!a && !!b && a.from === b.from && a.to === b.to && a.key === b.key)
+    );
   }
 
   const oldByKey = new Map<string, KeyNode>();

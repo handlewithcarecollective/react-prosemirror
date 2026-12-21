@@ -9,7 +9,6 @@ import {
 } from "./plugins/reactKeys.js";
 import {
   CompositionViewDesc,
-  MarkViewDesc,
   TextViewDesc,
   ViewDesc,
   sortViewDescs,
@@ -152,8 +151,6 @@ export class CompositionTracker {
    */
   private detached = new Map<DOMNode, DOMNode>();
 
-  private guarded: DOMNode[] = [];
-
   /** The range that we last determined the text node to cover. */
   private located: CompositionRange | null = null;
 
@@ -233,14 +230,14 @@ export class CompositionTracker {
     if (!this.flushing) return;
     const meta: ReactKeysPluginMetaInternal = {
       ...(tr.getMeta(reactKeysPluginKey) as ReactKeysPluginMetaInternal),
-      cursorWrapper: null,
       composition: null,
     };
     const located = this.locate(tr);
-    if (located) {
-      meta.composition = located.range;
-      if (located.rekey) meta.rekey = located.rekey;
-    }
+    if (located) meta.composition = located.range;
+    // When the browser composes in a text node of its own, that may
+    // well sit inside of the cursor wrapper's marks. Those have to
+    // stay where they are, then.
+    if (!located || located.range.key != null) meta.cursorWrapper = null;
     tr.setMeta(reactKeysPluginKey, meta);
   }
 
@@ -284,16 +281,27 @@ export class CompositionTracker {
       return;
     }
 
-    let orphan = this.orphan;
-    if (!orphan || !orphan.contains(node)) {
-      orphan = this.orphan = this.foreign.has(node) ? node : null;
-    }
-    if (!orphan) {
-      // React still owns this text node, which means that nothing has
-      // been carved out for it.
+    if (range.key != null) {
+      // The text node is one that we rendered, and still do. All
+      // that's needed is for it to hold the right part of the text.
+      this.orphan = null;
       this.dropDesc();
+      const desc = view.docView.nearestDesc(node);
+      if (
+        !(desc instanceof TextViewDesc) ||
+        desc.nodeDOM != node ||
+        desc.reactKey != range.key ||
+        !this.trim(node, range)
+      ) {
+        this.giveUp();
+        return;
+      }
+      this.sweep();
+      this.scheduleFlush();
       return;
     }
+
+    const orphan = (this.orphan = node);
 
     if (!this.trim(node, range)) {
       this.giveUp();
@@ -341,7 +349,6 @@ export class CompositionTracker {
 
     this.order(parentDesc, container, orphan);
     this.sweep();
-    this.guard(node);
     this.scheduleFlush();
   }
 
@@ -553,6 +560,7 @@ export class CompositionTracker {
     // much text it stood for when the document was last drawn
     let start: number;
     let size: number;
+    let key: string | null = null;
     // (A text node that's wrapped in decorations isn't the node that
     // its view description is attached to.)
     const desc = view.docView.nearestDesc(node);
@@ -562,6 +570,7 @@ export class CompositionTracker {
     ) {
       start = desc.posAtStart;
       size = desc.size;
+      if (desc instanceof TextViewDesc) key = desc.reactKey;
     } else if (this.desc && this.desc.textDOM == node && this.desc.parent) {
       start = this.desc.posAtStart;
       size = this.desc.size;
@@ -582,26 +591,6 @@ export class CompositionTracker {
     if (node != previous) {
       this.node = node;
       if (this.orphan && !this.orphan.contains(node)) this.orphan = null;
-    }
-    this.guard(node);
-
-    // If the text node sits in a mark that we rendered, alongside
-    // other content, have all of that content remount. That way the
-    // mark's DOM is left to the composition as a whole, rather than
-    // being shared between the composition and React.
-    let top: DOMNode = node;
-    while (top.parentNode && top.parentNode != contentDOM) top = top.parentNode;
-    const topDesc = top.pmViewDesc;
-    let rekey: { from: number; to: number } | undefined;
-    if (
-      top != this.orphan &&
-      topDesc instanceof MarkViewDesc &&
-      view.docView.getDesc(top)
-    ) {
-      rekey = {
-        from: tr.mapping.map(topDesc.posBefore, -1),
-        to: tr.mapping.map(topDesc.posAfter, 1),
-      };
     }
 
     // Next, figure out which part of the text node's text the
@@ -671,10 +660,10 @@ export class CompositionTracker {
     activeFrom = Math.min(Math.max(activeFrom, from), to);
     activeTo = Math.min(Math.max(activeTo, activeFrom), to);
 
-    const range: CompositionRange = { from, to, activeFrom, activeTo };
+    const range: CompositionRange = { from, to, activeFrom, activeTo, key };
     this.located = range;
 
-    return { range, rekey };
+    return { range };
   }
 
   private findNode(): Text | null {
@@ -704,81 +693,6 @@ export class CompositionTracker {
       if (!descAfter || !descAfter.isText(after.nodeValue ?? "")) return after;
     }
     return before || after || lastChanged;
-  }
-
-  /**
-   * Keep React from removing or moving the composition's text node, by
-   * shadowing the methods that it would do so with on each of the
-   * node's ancestors inside of the node view that holds it.
-   */
-  private guard(node: Text) {
-    const chain: DOMNode[] = [];
-    const blockDesc =
-      node.parentNode && this.view.docView.nearestDesc(node.parentNode, true);
-    const top = blockDesc?.contentDOM ?? this.view.dom;
-    for (let cur = node.parentNode; cur; cur = cur.parentNode) {
-      chain.push(cur);
-      if (cur == top || cur == this.view.dom) break;
-    }
-    if (
-      chain.length == this.guarded.length &&
-      chain.every((el, i) => el == this.guarded[i])
-    ) {
-      return;
-    }
-    this.unguard();
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const tracker = this;
-    for (const el of chain) {
-      const target = el as unknown as {
-        removeChild: unknown;
-        insertBefore: unknown;
-        appendChild: unknown;
-      };
-      target.removeChild = function <T extends DOMNode>(child: T): T {
-        if (tracker.protects(child)) {
-          tracker.orphaned(child);
-          return child;
-        }
-        // The browser may have beaten React to it. Throwing here
-        // would take down the whole editor.
-        if (child.parentNode != this) return child;
-        return nativeRemoveChild.call(this, child) as T;
-      };
-      target.insertBefore = function <T extends DOMNode>(
-        child: T,
-        before: DOMNode | null
-      ): T {
-        if (tracker.protects(child)) return child;
-        return nativeInsertBefore.call(this, child, before) as T;
-      };
-      target.appendChild = function <T extends DOMNode>(child: T): T {
-        if (tracker.protects(child)) return child;
-        return nativeAppendChild.call(this, child) as T;
-      };
-    }
-    this.guarded = chain;
-  }
-
-  private unguard() {
-    for (const el of this.guarded) {
-      const target = el as unknown as Record<string, unknown>;
-      delete target.removeChild;
-      delete target.insertBefore;
-      delete target.appendChild;
-    }
-    this.guarded = [];
-  }
-
-  private protects(child: DOMNode) {
-    const node = this.node;
-    return (
-      !!node && node.isConnected && (child == node || child.contains(node))
-    );
-  }
-
-  private orphaned(root: DOMNode) {
-    if (!this.orphan || root.contains(this.orphan)) this.orphan = root;
   }
 
   private dropDesc() {
@@ -814,7 +728,6 @@ export class CompositionTracker {
       composing = false;
     }
     this.dropDesc();
-    this.unguard();
     const orphan = this.orphan;
     this.orphan = null;
     this.node = null;
