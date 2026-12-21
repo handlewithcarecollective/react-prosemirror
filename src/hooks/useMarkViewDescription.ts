@@ -9,6 +9,7 @@ import {
   MarkViewDesc,
   ReactMarkViewDesc,
   ViewDesc,
+  placeViewDesc,
   sortViewDescs,
 } from "../viewdesc.js";
 
@@ -156,10 +157,13 @@ export function useMarkViewDescription(
 
     viewDesc.parent = parent;
 
-    if (!siblings.includes(viewDesc)) {
-      siblings.push(viewDesc);
-    }
-    siblings.sort(sortViewDescs);
+    placeViewDesc(siblings, viewDesc);
+
+    // Children can be reordered without rerendering, and each child
+    // only places itself among its siblings. As in
+    // useNodeViewDescription, make sure our own children are ordered.
+    // This is a cheap no-op when they already are.
+    children.sort(sortViewDescs);
 
     for (const child of children) {
       child.parent = viewDesc;
