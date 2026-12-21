@@ -144,28 +144,28 @@ export function compositionPlugin() {
         },
         compositionend(view) {
           if (!(view instanceof ReactEditorView)) return false;
-          if (!view.composing) return false;
+          if (!view.composing && !view.composition.active) return false;
 
           endComposition(view);
           return true;
         },
         contextmenu(view) {
           if (!(view instanceof ReactEditorView)) return false;
-          if (!view.composing) return false;
+          if (!view.composing && !view.composition.active) return false;
 
           endComposition(view, true);
           return false;
         },
         mousedown(view) {
           if (!(view instanceof ReactEditorView)) return false;
-          if (!view.composing) return false;
+          if (!view.composing && !view.composition.active) return false;
 
           endComposition(view, true);
           return false;
         },
         touchstart(view) {
           if (!(view instanceof ReactEditorView)) return false;
-          if (!view.composing) return false;
+          if (!view.composing && !view.composition.active) return false;
 
           endComposition(view, true);
           return false;

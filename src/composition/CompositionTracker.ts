@@ -94,6 +94,24 @@ export class CompositionTracker {
   }
 
   /**
+   * Whether there's a composition whose DOM hasn't been handed back
+   * to React yet.
+   */
+  get active() {
+    return this.phase != "idle";
+  }
+
+  /**
+   * prosemirror-view considers a composition to be over when the
+   * state that it's updated with has stored marks, because it would
+   * redraw the composition's DOM to show them. We don't, and the
+   * browser is still composing, so that mustn't stick.
+   */
+  afterUpdate() {
+    if (this.phase == "composing") this.view.input.composing = true;
+  }
+
+  /**
    * The browser is about to compose in the content of `root`. Start
    * observing what it does.
    */
@@ -113,9 +131,9 @@ export class CompositionTracker {
    */
   end() {
     if (this.phase == "idle") return;
+    this.phase = "ending";
     this.takeRecords();
     this.flush();
-    this.phase = "ending";
     if (this.endTimeout != null) clearTimeout(this.endTimeout);
     this.endTimeout = setTimeout(() => this.finish(), END_DELAY);
   }

@@ -163,6 +163,7 @@ export function useEditor<T extends HTMLElement = HTMLElement>(
       flushSyncRef.current = false;
       view.composition.afterCommit();
       view.commitPendingEffects();
+      view.composition.afterUpdate();
       flushSyncRef.current = true;
     }
   });
