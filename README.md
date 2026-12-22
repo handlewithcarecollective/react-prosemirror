@@ -733,11 +733,14 @@ an effect or callback _It is only safe to use `getPos` in a callback or effect_
 — it may be stale or `NaN` (on the first render) in a render function.
 
 It’s best to avoid relying on the node’s position in the render function,
-because that will require that your node view component re-render on every
-update to the document. But if you have an infrequently used node, or small
-enough documents that you don't have to worry about this, you can use the
-`useNodePos` hook to get an up-to-date node position after every document
-update.
+because that will require that your node view component re-render whenever that
+position changes, which could be on nearly every document change. But if you
+have an infrequently used node, or small enough documents that you don't have to
+worry about this, you can use the `useNodePos` hook to get an up-to-date node
+position after every document update.
+
+`useNodePos` will only re-render your component when its node's position
+actually changes, not every time the document changes.
 
 ### `useStopEvent`
 
