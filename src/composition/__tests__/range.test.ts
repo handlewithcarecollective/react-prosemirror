@@ -2,16 +2,12 @@
 import { Node, Schema } from "prosemirror-model";
 import { EditorState, Transaction } from "prosemirror-state";
 
-import {
-  reactKeys,
-  reactKeysInternalKey,
-  reactKeysPluginKey,
-} from "../../plugins/reactKeys.js";
+import { reactKeys, reactKeysPluginKey } from "../../plugins/reactKeys.js";
 import {
   CompositionRange,
   mapComposition,
+  maybeComposition,
   nextComposition,
-  validComposition,
 } from "../range.js";
 
 const schema = new Schema({
@@ -48,30 +44,30 @@ function apply(change: (tr: Transaction) => void) {
   const state = EditorState.create({ doc: start });
   const tr = state.tr;
   change(tr);
-  return { tr, mapped: mapComposition(range, tr, start, tr.doc) };
+  return { tr, mapped: mapComposition(range, tr) };
 }
 
 describe("validComposition", () => {
   it("accepts a range of text in a single parent", () => {
-    expect(validComposition(start, range)).toBe(range);
+    expect(maybeComposition(start, range)).toBe(range);
   });
 
   it("rejects empty ranges", () => {
-    expect(validComposition(start, { ...range, from: 4, to: 4 })).toBeNull();
+    expect(maybeComposition(start, { ...range, from: 4, to: 4 })).toBeNull();
   });
 
   it("rejects ranges outside of the document", () => {
-    expect(validComposition(start, { ...range, to: 100 })).toBeNull();
+    expect(maybeComposition(start, { ...range, to: 100 })).toBeNull();
   });
 
   it("rejects ranges that span multiple parents", () => {
-    expect(validComposition(start, { ...range, to: 15 })).toBeNull();
+    expect(maybeComposition(start, { ...range, to: 15 })).toBeNull();
   });
 
   it("rejects ranges that hold something other than text", () => {
     const withImage = doc(p("ab", schema.nodes.image!.create(), "cd"));
     expect(
-      validComposition(withImage, {
+      maybeComposition(withImage, {
         from: 1,
         to: 6,
         activeFrom: 1,
@@ -82,8 +78,8 @@ describe("validComposition", () => {
   });
 
   it("rejects composed text that sticks out of the range", () => {
-    expect(validComposition(start, { ...range, activeTo: 13 })).toBeNull();
-    expect(validComposition(start, { ...range, activeFrom: 0 })).toBeNull();
+    expect(maybeComposition(start, { ...range, activeTo: 13 })).toBeNull();
+    expect(maybeComposition(start, { ...range, activeFrom: 0 })).toBeNull();
   });
 });
 
@@ -189,32 +185,30 @@ describe("nextComposition", () => {
   it("uses the range that the composition was located at", () => {
     const tr = state.tr.insertText("x", 8);
     const located = { ...range, to: 13, activeTo: 9 };
-    expect(nextComposition(range, located, tr, start, tr.doc)).toBe(located);
-    expect(nextComposition(range, null, tr, start, tr.doc)).toBeNull();
+    expect(nextComposition(range, located, tr)).toBe(located);
+    expect(nextComposition(range, null, tr)).toBeNull();
   });
 
   it("drops a located range that isn't valid", () => {
     const tr = state.tr;
-    expect(
-      nextComposition(null, { ...range, to: 100 }, tr, start, tr.doc)
-    ).toBeNull();
+    expect(nextComposition(null, { ...range, to: 100 }, tr)).toBeNull();
   });
 
   it("maps the range through other transactions", () => {
     const tr = state.tr.insertText("X", 1);
-    expect(nextComposition(range, undefined, tr, start, tr.doc)).toEqual({
+    expect(nextComposition(range, undefined, tr)).toEqual({
       from: 2,
       to: 13,
       activeFrom: 5,
       activeTo: 9,
       key: "k",
     });
-    expect(nextComposition(null, undefined, tr, start, tr.doc)).toBeNull();
+    expect(nextComposition(null, undefined, tr)).toBeNull();
   });
 
   it("drops the range when a composition's change wasn't located", () => {
     const tr = state.tr.insertText("x", 8).setMeta("composition", 1);
-    expect(nextComposition(range, undefined, tr, start, tr.doc)).toBeNull();
+    expect(nextComposition(range, undefined, tr)).toBeNull();
   });
 });
 
@@ -225,7 +219,7 @@ describe("the react keys plugin, during a composition", () => {
       initial.tr.setMeta(reactKeysPluginKey, { composition: range })
     );
   }
-  const keys = (state: EditorState) => reactKeysInternalKey.getState(state)!;
+  const keys = (state: EditorState) => reactKeysPluginKey.getState(state)!;
 
   it("tracks the range, relative to the node that it's in", () => {
     const state = composing();

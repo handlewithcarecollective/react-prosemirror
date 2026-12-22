@@ -4,7 +4,6 @@ import type { ReactEditorView } from "../ReactEditorView.js";
 import { DOMNode } from "../dom.js";
 import {
   ReactKeysPluginMetaInternal,
-  reactKeysInternalKey,
   reactKeysPluginKey,
 } from "../plugins/reactKeys.js";
 import {
@@ -72,7 +71,7 @@ export class CompositionTracker {
   private node: Text | null = null;
 
   /** Set when `node` is a text node that the browser created. */
-  private standIn: CompositionViewDesc | null = null;
+  private placeholderViewDesc: CompositionViewDesc | null = null;
   private isBrowserNode = false;
 
   private observer: MutationObserver | null = null;
@@ -150,7 +149,7 @@ export class CompositionTracker {
     this.stop();
 
     if (!view.isDestroyed) {
-      const state = reactKeysInternalKey.getState(view.state);
+      const state = reactKeysPluginKey.getState(view.state);
       if (state?.composition || state?.cursorWrapper) {
         // Rendering without a composition range has React write the
         // final text, or mount its own text in place of the
@@ -179,24 +178,32 @@ export class CompositionTracker {
    * the range that the composition's text node now covers.
    */
   beforeDispatch(tr: Transaction) {
-    if (this.phase == "idle") return;
+    if (this.phase === "idle") return;
     if (!this.flushing && tr.getMeta("composition") === undefined) return;
 
     const meta: ReactKeysPluginMetaInternal = {
-      ...(tr.getMeta(reactKeysPluginKey) as ReactKeysPluginMetaInternal),
+      ...tr.getMeta(reactKeysPluginKey),
       composition: null,
     };
     const node = findCompositionNode(this.view, this.node);
     const range =
-      node && locateComposition(this.view, tr, node, this.node, this.standIn);
+      node &&
+      locateComposition(
+        this.view,
+        tr,
+        node,
+        this.node,
+        this.placeholderViewDesc
+      );
+
     if (range) {
       this.node = node;
       this.located = range;
       meta.composition = range;
     }
-    // When the browser composes in a text node of its own, that may
-    // well sit inside of the cursor wrapper's marks. Those have to
-    // stay where they are, then.
+    // Only unmount the cursorWrapper if the range is in a node that
+    // React owns. If it's a new node, it might be _in_ the cursor wrapper,
+    // so we need to keep it mounted.
     if (!range || range.key != null) meta.cursorWrapper = null;
     tr.setMeta(reactKeysPluginKey, meta);
   }
@@ -232,7 +239,7 @@ export class CompositionTracker {
 
   private reconcile() {
     const { view } = this;
-    const range = reactKeysInternalKey.getState(view.state)?.composition;
+    const range = reactKeysPluginKey.getState(view.state)?.composition;
     const node = this.node;
 
     if (!range || !node || !node.isConnected) {
@@ -241,14 +248,12 @@ export class CompositionTracker {
       return;
     }
 
-    this.dropStandIn();
+    this.dropPlaceholder();
     this.isBrowserNode = range.key == null;
 
-    if (!this.trim(node, range) || !this.represent(node, range)) {
+    if (!this.trim(node, range) || !this.ensurePlaceholder(node, range)) {
       this.abandon();
-      if (!reactKeysInternalKey.getState(view.state)?.composition) return;
-      // This runs in a layout effect, so React renders the result
-      // before the browser gets to paint.
+      if (!reactKeysPluginKey.getState(view.state)?.composition) return;
       view.dispatch(
         view.state.tr.setMeta(reactKeysPluginKey, {
           composition: null,
@@ -265,7 +270,7 @@ export class CompositionTracker {
    * Make sure that the view descriptions have the text node stand
    * for the composition's range. Returns false when they can't.
    */
-  private represent(node: Text, range: CompositionRange) {
+  private ensurePlaceholder(node: Text, range: CompositionRange) {
     const { view } = this;
 
     if (range.key != null) {
@@ -288,9 +293,9 @@ export class CompositionTracker {
       return true;
     }
 
-    const desc = (this.standIn = new CompositionViewDesc(
+    const desc = (this.placeholderViewDesc = new CompositionViewDesc(
       parentDesc,
-      () => reactKeysInternalKey.getState(view.state)?.composition?.from ?? 0,
+      () => reactKeysPluginKey.getState(view.state)?.composition?.from ?? 0,
       node,
       node,
       view.state.doc.textBetween(range.from, range.to)
@@ -380,7 +385,7 @@ export class CompositionTracker {
    * to be the text node that it's composing in.
    */
   private release(composing = false) {
-    this.dropStandIn();
+    this.dropPlaceholder();
     const node = this.node;
     this.node = null;
     this.located = null;
@@ -398,10 +403,10 @@ export class CompositionTracker {
     this.browserNodes.sweep(this.node);
   }
 
-  private dropStandIn() {
-    const desc = this.standIn;
+  private dropPlaceholder() {
+    const desc = this.placeholderViewDesc;
     if (!desc) return;
-    this.standIn = null;
+    this.placeholderViewDesc = null;
     const siblings = desc.parent?.children;
     const index = siblings ? siblings.indexOf(desc) : -1;
     if (siblings && index > -1) siblings.splice(index, 1);

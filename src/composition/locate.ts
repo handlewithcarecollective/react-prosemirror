@@ -1,8 +1,9 @@
 import { Transaction } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
 
 import type { ReactEditorView } from "../ReactEditorView.js";
 import { DOMNode, domIndex, isElt, isText } from "../dom.js";
-import { reactKeysInternalKey } from "../plugins/reactKeys.js";
+import { reactKeysPluginKey } from "../plugins/reactKeys.js";
 import { CompositionViewDesc, TextViewDesc, ViewDesc } from "../viewdesc.js";
 
 import { CompositionRange, LEAF } from "./range.js";
@@ -19,6 +20,7 @@ function hasBlockDesc(dom: DOMNode) {
   );
 }
 
+// Ported from prosemirror-view
 function textNodeBefore(node: DOMNode | null, offset: number) {
   for (;;) {
     if (!node) return null;
@@ -39,6 +41,7 @@ function textNodeBefore(node: DOMNode | null, offset: number) {
   }
 }
 
+// Ported from prosemirror-view
 function textNodeAfter(node: DOMNode | null, offset: number) {
   for (;;) {
     if (!node) return null;
@@ -60,6 +63,10 @@ function textNodeAfter(node: DOMNode | null, offset: number) {
   }
 }
 
+function isNodeInView(view: EditorView, node: Text | null): node is Text {
+  return !!node && node.isConnected && view.dom.contains(node);
+}
+
 /**
  * Find the DOM text node that the browser is composing in. `current`
  * is the one that it was last known to be composing in, if any.
@@ -68,13 +75,10 @@ export function findCompositionNode(
   view: ReactEditorView,
   current: Text | null
 ): Text | null {
-  const inView = (node: Text | null) =>
-    node && node.isConnected && view.dom.contains(node) ? node : null;
-
-  const lastChanged = inView(view.domObserver.lastChangedTextNode);
+  const lastChanged = view.domObserver.lastChangedTextNode;
   const sel = view.domSel.readRange();
   if (!sel.focusNode || !view.dom.contains(sel.focusNode)) {
-    return lastChanged;
+    return isNodeInView(view, lastChanged) ? lastChanged : null;
   }
   const before = textNodeBefore(sel.focusNode, sel.focusOffset);
   const after = textNodeAfter(sel.focusNode, sel.focusOffset);
@@ -86,7 +90,7 @@ export function findCompositionNode(
   // Otherwise, assume that the composition is still where it was.
   // The DOM selection can't be trusted to point at it: it gets
   // displaced when the nodes around the composition are redrawn.
-  if (inView(current)) return current;
+  if (isNodeInView(view, current)) return current;
   if (before && after && before != after) {
     const descAfter = after.pmViewDesc;
     if (!descAfter || !descAfter.isText(after.nodeValue ?? "")) return after;
@@ -100,30 +104,26 @@ export function findCompositionNode(
  * composition itself has produced.
  *
  * `previous` is the text node that the composition was in when its
- * range was last determined, and `standIn` the view description that
- * was put in place for it, if it's a node that the browser created.
+ * range was last determined, and `placeholderViewDesc` is the
+ * view description that was put in place for it, if it's a node
+ * that the browser created.
  */
 export function locateComposition(
   view: ReactEditorView,
   tr: Transaction,
   node: Text,
   previous: Text | null,
-  standIn: CompositionViewDesc | null
+  placeholderViewDesc: CompositionViewDesc | null
 ): CompositionRange | null {
   if (!node.nodeValue || !node.parentNode) return null;
 
-  // The node (with content) that the composition is in
   const blockDesc = view.docView.nearestDesc(node.parentNode, true);
   const contentDOM = blockDesc?.contentDOM;
   if (!blockDesc || !contentDOM || !contentDOM.contains(node)) return null;
 
-  // Where this text node starts in the current document, and how
-  // much text it stood for when the document was last drawn
   let start: number;
   let size: number;
   let key: string | null = null;
-  // (A text node that's wrapped in decorations isn't the node that
-  // its view description is attached to.)
   const desc = view.docView.nearestDesc(node);
   if (desc instanceof TextViewDesc && desc.nodeDOM == node) {
     start = desc.posAtStart;
@@ -132,9 +132,13 @@ export function locateComposition(
   } else if (desc instanceof CompositionViewDesc && desc.textDOM == node) {
     start = desc.posAtStart;
     size = desc.size;
-  } else if (standIn && standIn.textDOM == node && standIn.parent) {
-    start = standIn.posAtStart;
-    size = standIn.size;
+  } else if (
+    placeholderViewDesc &&
+    placeholderViewDesc.textDOM == node &&
+    placeholderViewDesc.parent
+  ) {
+    start = placeholderViewDesc.posAtStart;
+    size = placeholderViewDesc.size;
   } else {
     start = view.docView.posFromDOM(node.parentNode, domIndex(node), -1);
     size = 0;
@@ -164,7 +168,7 @@ export function locateComposition(
   // The composed text starts where the cursor was when the
   // composition started, and stays there. Updates to the
   // composition only change where it ends.
-  const prev = reactKeysInternalKey.getState(view.state)?.composition;
+  const prev = reactKeysPluginKey.getState(view.state)?.composition;
   const continued = !!prev && node == previous && prev.from == start;
   const oldFrom =
     (continued ? prev.activeFrom : view.state.selection.from) - start;

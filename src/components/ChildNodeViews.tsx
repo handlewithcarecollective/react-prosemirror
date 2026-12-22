@@ -67,7 +67,7 @@ function areChildrenEqual(a: Child, b: Child) {
         sameOuterDeco(a.outerDeco, b.outerDeco) &&
         (a.innerDeco as InternalDecorationSource).eq(b.innerDeco) &&
         a.keyNode === b.keyNode &&
-        a.pinned === b.pinned)) &&
+        a.frozen === b.frozen)) &&
     (a as ChildWidget).widget === (b as ChildWidget).widget
   );
 }
@@ -102,15 +102,15 @@ type ChildNode = {
    * stay exactly as it is, so it keeps rendering what it rendered
    * before the composition started, in the same place.
    */
-  pinned?: Pinned;
+  frozen?: Frozen;
   /**
    * The keys of the groups of siblings (one per shared mark, from
-   * the outside in) that a pinned child was rendered in.
+   * the outside in) that a frozen child was rendered in.
    */
   groupKeys?: readonly string[];
 };
 
-type Pinned = {
+type Frozen = {
   node: Node;
   outerDeco: readonly Decoration[];
   groupKeys: readonly string[];
@@ -203,7 +203,7 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
           view={view}
           getPos={getPos}
           childKey={child.key}
-          rendered={child.pinned}
+          freezeWith={child.frozen}
           node={child.node}
           siblingsRef={siblingsRef}
           parentRef={parentRef}
@@ -290,11 +290,11 @@ const InlineView = memo(function InlineView({ childViews }: SharedMarksProps) {
   // A group is normally keyed by its first child. The group that
   // holds the text that's being composed in keeps the key that it
   // had, whatever happens to the children before that text.
-  let pinnedKey: string | undefined;
+  let frozenKey: string | undefined;
   for (const partition of partitioned) {
     for (const child of partition) {
       if (child.type === "node" && child.groupKeys) {
-        pinnedKey = child.groupKeys[0];
+        frozenKey = child.groupKeys[0];
       }
     }
   }
@@ -304,13 +304,13 @@ const InlineView = memo(function InlineView({ childViews }: SharedMarksProps) {
       {partitioned.map((childViews) => {
         const firstChild = childViews[0];
         if (!firstChild) return null;
-        const pinned = childViews.some(
+        const frozen = childViews.some(
           (child) => child.type === "node" && child.groupKeys
         );
-        const key = pinned
+        const key = frozen
           ? // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-            pinnedKey!
-          : firstChild.key === pinnedKey
+            frozenKey!
+          : firstChild.key === frozenKey
           ? `${firstChild.key}:displaced`
           : firstChild.key;
         return (
@@ -473,14 +473,14 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   let lastNodeChild: ChildNode | null = null;
 
   // While the browser is composing in text that we rendered, that
-  // text is held in place. That takes knowing what it rendered
-  // before. If we don't (because all of this was just mounted, which
+  // text is held in place. If we don't know what to freeze
+  // (because all of this was just mounted, which
   // means that the text node that was being composed in is gone),
   // there's nothing left to protect.
   let composition = parentKeyNode.composition;
   if (composition && composition.key != null) {
-    const pinned = byKeyRef.current.children.get(composition.key);
-    if (!pinned || pinned.type !== "node" || !pinned.node.isText) {
+    const frozen = byKeyRef.current.children.get(composition.key);
+    if (!frozen || frozen.type !== "node" || !frozen.node.isText) {
       composition = null;
     }
   }
@@ -642,42 +642,42 @@ export const ChildNodeViews = memo(function ChildNodeViews({
           -1
         );
       }
-      const prevPinned =
+      const prevFrozen =
         composition.key == null
           ? undefined
           : byKeyRef.current.children.get(composition.key);
+
       if (
         composition.key != null &&
-        prevPinned &&
-        prevPinned.type === "node" &&
-        prevPinned.node.isText
+        prevFrozen?.type === "node" &&
+        prevFrozen.node.isText
       ) {
         if (!childrenByKey.has(composition.key)) {
-          const pinned: Pinned = prevPinned.pinned ?? {
-            node: prevPinned.node,
-            outerDeco: prevPinned.outerDeco,
+          const frozen: Frozen = prevFrozen.frozen ?? {
+            node: prevFrozen.node,
+            outerDeco: prevFrozen.outerDeco,
             groupKeys: groupKeysFor(
               byKeyRef.current.list,
-              byKeyRef.current.list.indexOf(prevPinned)
+              byKeyRef.current.list.indexOf(prevFrozen)
             ),
           };
           const child: ChildNode = {
             type: "node",
-            keyNode: prevPinned.keyNode,
+            keyNode: prevFrozen.keyNode,
             node: node.type.schema.text(
               node.textBetween(composition.from, composition.to),
               childNode.marks
             ),
-            marks: prevPinned.marks,
-            innerDeco: prevPinned.innerDeco,
-            outerDeco: pinned.outerDeco,
+            marks: prevFrozen.marks,
+            innerDeco: prevFrozen.innerDeco,
+            outerDeco: frozen.outerDeco,
             index,
             key: composition.key,
-            pinned,
-            groupKeys: pinned.groupKeys,
+            frozen: frozen,
+            groupKeys: frozen.groupKeys,
           };
           adjustWidgetMarksBack(widgetChildren, child);
-          const kept = areChildrenEqual(prevPinned, child) ? prevPinned : child;
+          const kept = areChildrenEqual(prevFrozen, child) ? prevFrozen : child;
           offsetsByKey.set(child.key, composition.from);
           childrenByKey.set(child.key, kept);
           keysSeen.set(child.key, keysSeen.size);

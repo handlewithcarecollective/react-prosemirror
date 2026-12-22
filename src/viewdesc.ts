@@ -1107,5 +1107,3 @@ export function sameOuterDeco(
   for (let i = 0; i < a.length; i++) if (!a[i].type.eq(b[i].type)) return false;
   return true;
 }
-
-// Find a piece of text in an inline fragment, overlapping from-to.

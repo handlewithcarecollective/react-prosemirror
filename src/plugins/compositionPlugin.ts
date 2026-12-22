@@ -64,10 +64,6 @@ function endComposition(view: ReactEditorView, immediate = false) {
   view.input.compositionPendingChanges = 0;
 }
 
-/**
- * Starts and ends IME compositions. What happens to the DOM in
- * between is the `CompositionTracker`'s business.
- */
 export function compositionPlugin() {
   return new Plugin({
     props: {
@@ -115,7 +111,7 @@ export function compositionPlugin() {
                 ),
               })
             );
-            // Pin the DOM cursor to PM's canonical position before the IME
+            // Sync the DOM cursor to PM's canonical position before the IME
             // captures wherever the browser happened to leave it. Without this,
             // a cursor at a mark boundary lands in either the left or right text
             // node depending on the user's last navigation direction, and the
@@ -126,8 +122,7 @@ export function compositionPlugin() {
 
           // The DOM that holds the content that the composition is
           // happening in. The browser is going to change it, and we
-          // need to know how. (Whatever else the node's view renders
-          // around its content is none of the composition's business.)
+          // need to know how.
           const $pos = view.state.selection.$from;
           const contentDOM = $pos.depth
             ? view.docView.descAt($pos.before())?.contentDOM

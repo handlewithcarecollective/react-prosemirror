@@ -1,7 +1,7 @@
 import { useContext } from "react";
 
 import { NodeKeyContext } from "../components/nodes/NodeView.js";
-import { reactKeysInternalKey } from "../plugins/reactKeys.js";
+import { reactKeysPluginKey } from "../plugins/reactKeys.js";
 
 import { useEditorStateSelector } from "./useEditorStateSelector.js";
 
@@ -13,7 +13,7 @@ import { useEditorStateSelector } from "./useEditorStateSelector.js";
 export function useIsComposingIn(): boolean {
   const nodeKey = useContext(NodeKeyContext);
   return useEditorStateSelector((state) => {
-    const keys = reactKeysInternalKey.getState(state);
+    const keys = reactKeysPluginKey.getState(state);
     const range = keys?.composition;
     if (!range) return false;
     const $from = state.doc.resolve(range.from);

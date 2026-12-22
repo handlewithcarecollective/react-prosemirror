@@ -33,37 +33,20 @@ export interface KeyNode {
   composition: CompositionOffsets | null;
 }
 
-/**
- * The part of the plugin's state that is public: the mapping between
- * the positions of the nodes in the document and their React keys.
- */
 export interface ReactKeysPluginState {
   posToKey: Map<number, string>;
   keyToPos: Map<string, number>;
 }
 
-/**
- * The plugin's full state. Everything beyond the key mapping is an
- * implementation detail of how the document is rendered, and can
- * change in any release.
- */
 export interface ReactKeysInternalState extends ReactKeysPluginState {
   keyTree: KeyNode;
   cursorWrapper: Decoration | null;
-  /**
-   * The document range of the text that an in-progress IME
-   * composition is protecting, if any.
-   */
   composition: CompositionRange | null;
 }
 
 export const reactKeysPluginKey = new PluginKey<ReactKeysInternalState>(
   "@handlewithcare/react-prosemirror/reactKeys"
 );
-
-/** The same plugin key, with access to the plugin's full state. */
-export const reactKeysInternalKey =
-  reactKeysPluginKey as unknown as PluginKey<ReactKeysInternalState>;
 
 export type ReactKeysPluginMeta = { overrides?: Record<number, number> };
 
@@ -147,13 +130,7 @@ export function reactKeys() {
                   )
                 : null
               : cursorWrapper,
-          composition: nextComposition(
-            value.composition,
-            composition,
-            tr,
-            oldState.doc,
-            newState.doc
-          ),
+          composition: nextComposition(value.composition, composition, tr),
         };
 
         if (!tr.docChanged && next.composition === value.composition) {
@@ -192,16 +169,7 @@ export function reactKeys() {
           next.keyToPos.set(key, newPos);
         }
 
-        if (value.composition && next.composition) {
-          followComposition(
-            oldState.doc,
-            newState.doc,
-            value.composition,
-            next.composition,
-            value,
-            next
-          );
-        }
+        followComposition(oldState.doc, newState.doc, value, next);
 
         newState.doc.descendants((_, pos) => {
           if (next.posToKey.has(pos)) return true;
@@ -224,7 +192,7 @@ export function reactKeys() {
     },
     props: {
       decorations(state) {
-        const deco = reactKeysInternalKey.getState(state)?.cursorWrapper;
+        const deco = reactKeysPluginKey.getState(state)?.cursorWrapper;
 
         if (!deco) return DecorationSet.empty;
 

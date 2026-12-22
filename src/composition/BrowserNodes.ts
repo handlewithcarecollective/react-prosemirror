@@ -9,7 +9,7 @@ import { ViewDesc } from "../viewdesc.js";
  * Browsers don't only write to the text node that they're composing
  * in. They create text nodes of their own (in an empty text block,
  * for example), and remove nodes that we rendered (the `<br>` in
- * that same text block). React knows about neither.
+ * that same text block).
  */
 export class BrowserNodes {
   /** Nodes that the browser created. */

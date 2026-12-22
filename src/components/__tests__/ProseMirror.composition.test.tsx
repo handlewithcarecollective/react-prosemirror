@@ -27,7 +27,7 @@ import { describe, expect, it, onTestFailed } from "vitest";
 
 import { widget } from "../../decorations/ReactWidgetType.js";
 import { useIsComposingIn } from "../../hooks/useIsComposingIn.js";
-import { reactKeysInternalKey } from "../../plugins/reactKeys.js";
+import { reactKeysPluginKey } from "../../plugins/reactKeys.js";
 import { useMergedDOMRefs } from "../../refs.js";
 import { tempEditor } from "../../testing/editorViewTestHelpers.js";
 import { WidgetViewComponentProps } from "../WidgetViewComponentProps.js";
@@ -1225,7 +1225,7 @@ describe("EditorView composition", () => {
         const check = (step: string) => {
           trace.push(
             `${step}\n    ${pm.dom.innerHTML}\n    ${JSON.stringify(
-              reactKeysInternalKey.getState(pm.state)?.composition
+              reactKeysPluginKey.getState(pm.state)?.composition
             )}`
           );
           expect(docText(pm.state.doc), step).toBe(model);
