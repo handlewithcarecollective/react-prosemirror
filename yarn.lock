@@ -1665,8 +1665,8 @@ __metadata:
     prosemirror-state: "npm:^1.4.4"
     prosemirror-tables: "npm:^1.8.5"
     prosemirror-test-builder: "npm:^1.1.1"
-    prosemirror-transform: "npm:^1.12.0"
-    prosemirror-view: "npm:1.44.3"
+    prosemirror-transform: "npm:^1.13.0"
+    prosemirror-view: "npm:1.45.0"
     react: "npm:^18.2.0"
     react-dom: "npm:^18.2.0"
     react-reconciler: "npm:^0.29.0"
@@ -1683,7 +1683,7 @@ __metadata:
     "@tiptap/react": ^3.0.0
     prosemirror-model: ^1.0.0
     prosemirror-state: ^1.0.0
-    prosemirror-view: 1.44.3
+    prosemirror-view: 1.45.0
     react: ">=17 <20"
     react-dom: ">=17 <20"
     react-reconciler: ">=0.26.1 <=0.33.0"
@@ -9945,12 +9945,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"prosemirror-model@npm:^1.0.0, prosemirror-model@npm:^1.21.0, prosemirror-model@npm:^1.24.1, prosemirror-model@npm:^1.25.0, prosemirror-model@npm:^1.25.12, prosemirror-model@npm:^1.25.4":
-  version: 1.25.13
-  resolution: "prosemirror-model@npm:1.25.13"
+"prosemirror-model@npm:^1.0.0, prosemirror-model@npm:^1.24.1, prosemirror-model@npm:^1.25.0, prosemirror-model@npm:^1.25.12, prosemirror-model@npm:^1.25.4, prosemirror-model@npm:^1.26.0":
+  version: 1.26.0
+  resolution: "prosemirror-model@npm:1.26.0"
   dependencies:
     orderedmap: "npm:^2.0.0"
-  checksum: 10/b4475cea3b20eb98bb9ec8511264f29632692a2ee37eba1693efc9dcd7e8f6111fdc21a0b68c8b7719c4ca11a5fc39227ef962d05296f054ead6213ce60dce0c
+  checksum: 10/1544c9d33a49352a12b439306d77b02a07f8c9407f756b4d1e0a796b4cc32042d53d3f147f795ca4525177239c8e0f731d49a6b6680e2e01bf14be61b7fe600a
   languageName: node
   linkType: hard
 
@@ -10023,23 +10023,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"prosemirror-transform@npm:^1.0.0, prosemirror-transform@npm:^1.1.0, prosemirror-transform@npm:^1.10.2, prosemirror-transform@npm:^1.10.5, prosemirror-transform@npm:^1.12.0, prosemirror-transform@npm:^1.7.3":
-  version: 1.12.0
-  resolution: "prosemirror-transform@npm:1.12.0"
+"prosemirror-transform@npm:^1.0.0, prosemirror-transform@npm:^1.1.0, prosemirror-transform@npm:^1.10.2, prosemirror-transform@npm:^1.10.5, prosemirror-transform@npm:^1.13.0, prosemirror-transform@npm:^1.7.3":
+  version: 1.13.1
+  resolution: "prosemirror-transform@npm:1.13.1"
   dependencies:
-    prosemirror-model: "npm:^1.21.0"
-  checksum: 10/9b7c48529b32ea5f58f4875148eea50f963dda231c6dc10523745eb7c697ee9ba689027066039c4e13540acf93d9d6102796dd12c46b16b30136c73a7353db45
+    prosemirror-model: "npm:^1.26.0"
+  checksum: 10/3759ba6df2fbfc01f29734338aa7e3605ee515a31f87ba6593bbf311e8682ff908ab5f81f20e50f6835979ded5fd5e17fca6e952eaccd3585932ef2b7a5092b4
   languageName: node
   linkType: hard
 
-"prosemirror-view@npm:1.44.3":
-  version: 1.44.3
-  resolution: "prosemirror-view@npm:1.44.3"
+"prosemirror-view@npm:1.45.0":
+  version: 1.45.0
+  resolution: "prosemirror-view@npm:1.45.0"
   dependencies:
     prosemirror-model: "npm:^1.25.12"
     prosemirror-state: "npm:^1.0.0"
-    prosemirror-transform: "npm:^1.1.0"
-  checksum: 10/7dceb06a5baabd2ba955006c2be449246ab3d7e972b6e7cbdfef496c0c52e9a89d1aaf58f354b3577b4dae9f4ec889b3dc2811227cbd85cf159700a89523e212
+    prosemirror-transform: "npm:^1.13.0"
+  checksum: 10/97ebc84b3084611234d10beeeae25fff2fc5627e09d98ae2e5492105fccffb3258e38fd5aa220f875642495a37b5ad6beb938b7d39ee8b4c0c70912228947770
   languageName: node
   linkType: hard
 
