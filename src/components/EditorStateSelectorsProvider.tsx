@@ -1,4 +1,9 @@
-import React, { ReactNode, useContext, useMemo } from "react";
+import React, {
+  ReactNode,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 
 import {
   EditorStateStore,
@@ -39,6 +44,16 @@ export function EditorStateSelectorsProvider({ children }: ProviderProps) {
   // if they happen to render before store.notifyListeners()
   // is called
   store.setRenderingState(editorState);
+  // Subscribe the provider _itself_ to the store. This forces
+  // React to throw away any render with torn state (which can
+  // happen if the render yields, then the microtask below runs,
+  // and then the render resumes) without committing or running
+  // effects.
+  useSyncExternalStore(
+    store.subscribe,
+    store.getRenderingState,
+    store.getRenderingState
+  );
   if (editorState !== store.getCommittedState()) {
     // Because we modified a ref during render, we risk leaking
     // the update if React abandons the render. So we also
