@@ -65,7 +65,7 @@ function scanFor(
       if (
         !parent ||
         !isElt(parent) ||
-        hasNodeDesc(node) ||
+        (isElt(node) && hasNodeDesc(node)) ||
         atomElements.test(node.nodeName) ||
         (node as HTMLElement).contentEditable == "false"
       )
@@ -77,7 +77,10 @@ function scanFor(
       if (isElt(child) && child.contentEditable == "false") {
         if (child.pmViewDesc?.ignoreForSelection) off += dir;
         else return false;
-      } else if (hasNodeDesc(child) || atomElements.test(child.nodeName)) {
+      } else if (
+        (isElt(child) && hasNodeDesc(child)) ||
+        atomElements.test(child.nodeName)
+      ) {
         return false;
       } else {
         node = child;
