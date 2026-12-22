@@ -8,6 +8,7 @@ import { ReactEditorView } from "../ReactEditorView.js";
 import { StaticEditorView } from "../StaticEditorView.js";
 import { EMPTY_STATE } from "../constants.js";
 import { beforeInputPlugin } from "../plugins/beforeInputPlugin.js";
+import { compositionPlugin } from "../plugins/compositionPlugin.js";
 import { reactKeysPluginKey } from "../plugins/reactKeys.js";
 
 import { useBeforeLayoutEffect } from "./useBeforeLayoutEffect.js";
@@ -85,7 +86,11 @@ export function useEditor<T extends HTMLElement = HTMLElement>(
     useComponentEventListeners(options.handleDOMEvents);
 
   const plugins = useMemo(
-    () => [...(options.plugins ?? []), beforeInputPlugin()],
+    () => [
+      ...(options.plugins ?? []),
+      compositionPlugin(),
+      beforeInputPlugin(),
+    ],
     [options.plugins]
   );
 
@@ -156,7 +161,9 @@ export function useEditor<T extends HTMLElement = HTMLElement>(
       view.domSelection()
     ) {
       flushSyncRef.current = false;
+      view.composition.afterCommit();
       view.commitPendingEffects();
+      view.composition.afterUpdate();
       flushSyncRef.current = true;
     }
   });

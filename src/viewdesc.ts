@@ -895,6 +895,9 @@ export class NodeViewDesc extends ViewDesc {
 }
 
 export class TextViewDesc extends NodeViewDesc {
+  /** The key of the React child that rendered this text. */
+  reactKey: string | null = null;
+
   constructor(
     parent: ViewDesc | undefined,
     children: ViewDesc[],
@@ -1103,48 +1106,4 @@ export function sameOuterDeco(
   // @ts-expect-error ...
   for (let i = 0; i < a.length; i++) if (!a[i].type.eq(b[i].type)) return false;
   return true;
-}
-
-// Find a piece of text in an inline fragment, overlapping from-to.
-// Ported from prosemirror-view's findTextInFragment.
-export function findTextInFragment(
-  frag: Fragment,
-  text: string,
-  from: number,
-  to: number
-): number {
-  for (let i = 0, pos = 0; i < frag.childCount && pos <= to; ) {
-    const child = frag.child(i++);
-    const childStart = pos;
-    pos += child.nodeSize;
-    if (!child.isText) continue;
-    let str = child.text!;
-    while (i < frag.childCount) {
-      const next = frag.child(i++);
-      pos += next.nodeSize;
-      if (!next.isText) break;
-      str += next.text;
-    }
-    if (pos >= from) {
-      if (
-        pos >= to &&
-        str.slice(to - text.length - childStart, to - childStart) === text
-      ) {
-        return to - text.length;
-      }
-      const found =
-        childStart < to ? str.lastIndexOf(text, to - childStart - 1) : -1;
-      if (found >= 0 && found + text.length + childStart >= from) {
-        return childStart + found;
-      }
-      if (
-        from === to &&
-        str.length >= to + text.length - childStart &&
-        str.slice(to - childStart, to - childStart + text.length) === text
-      ) {
-        return to;
-      }
-    }
-  }
-  return -1;
 }

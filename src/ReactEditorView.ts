@@ -1,4 +1,4 @@
-import { EditorState } from "prosemirror-state";
+import { EditorState, Transaction } from "prosemirror-state";
 import {
   Decoration,
   DirectEditorProps,
@@ -7,6 +7,7 @@ import {
 } from "prosemirror-view";
 
 import { AbstractEditorView, NodeViewSet } from "./AbstractEditorView.js";
+import { CompositionTracker } from "./composition/CompositionTracker.js";
 import { EMPTY_STATE } from "./constants.js";
 import { DOMNode, DOMSelection, DOMSelectionRange } from "./dom.js";
 import { Damage, NodeViewDesc, ViewDesc } from "./viewdesc.js";
@@ -122,6 +123,11 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
 
   public cursorWrapped: boolean;
 
+  /**
+   * Manages the DOM that the browser owns during an IME composition.
+   */
+  public composition: CompositionTracker;
+
   constructor(place: { mount: HTMLElement }, props: DirectEditorProps) {
     // Prevent the base class from destroying the React-managed nodes.
     // Restore them below after invoking the base class constructor.
@@ -187,6 +193,13 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
     this.docView = null;
     this._destroyed = false;
     this.cursorWrapped = false;
+    this.composition = new CompositionTracker(this);
+
+    const dispatch = this.dispatch;
+    this.dispatch = (tr: Transaction) => {
+      this.composition.beforeDispatch(tr);
+      dispatch(tr);
+    };
   }
 
   get props() {
@@ -288,6 +301,8 @@ export class ReactEditorView extends EditorView implements AbstractEditorView {
     // Prevent the base class from destroying the React-managed nodes.
     // Restore them below after invoking the base class method.
     const reactContent = [...this.dom.childNodes];
+
+    this.composition.destroy();
 
     try {
       super.destroy();

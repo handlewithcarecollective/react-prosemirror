@@ -29,7 +29,7 @@ import { TextNodeView } from "./TextNodeView.js";
 import { TrailingHackView } from "./TrailingHackView.js";
 import { WidgetView } from "./WidgetView.js";
 import { MarkView } from "./marks/MarkView.js";
-import { RemountableNodeView } from "./nodes/NodeView.js";
+import { NodeView } from "./nodes/NodeView.js";
 
 export function wrapInDeco(reactNode: JSX.Element | string, deco: Decoration) {
   const {
@@ -50,18 +50,24 @@ export function wrapInDeco(reactNode: JSX.Element | string, deco: Decoration) {
   return cloneElement(reactNode, mergeReactProps(reactNode.props, props));
 }
 
+const COMPOSITION_KEY = "composition";
+
 function areChildrenEqual(a: Child, b: Child) {
   return (
     a.type === b.type &&
     a.marks.every((mark) => mark.isInSet(b.marks)) &&
     b.marks.every((mark) => mark.isInSet(a.marks)) &&
     a.key === b.key &&
+    (a.type !== "composition" ||
+      b.type !== "composition" ||
+      a.text === b.text) &&
     (a.type !== "node" ||
       b.type !== "node" ||
       (a.node.eq(b.node) &&
         sameOuterDeco(a.outerDeco, b.outerDeco) &&
         (a.innerDeco as InternalDecorationSource).eq(b.innerDeco) &&
-        a.keyNode === b.keyNode)) &&
+        a.keyNode === b.keyNode &&
+        a.frozen === b.frozen)) &&
     (a as ChildWidget).widget === (b as ChildWidget).widget
   );
 }
@@ -91,7 +97,57 @@ type ChildNode = {
   outerDeco: readonly Decoration[];
   index: number;
   key: string;
+  /**
+   * Set on the text that the browser is composing in. Its DOM has to
+   * stay exactly as it is, so it keeps rendering what it rendered
+   * before the composition started, in the same place.
+   */
+  frozen?: Frozen;
+  /**
+   * The keys of the groups of siblings (one per shared mark, from
+   * the outside in) that a frozen child was rendered in.
+   */
+  groupKeys?: readonly string[];
 };
+
+type Frozen = {
+  node: Node;
+  outerDeco: readonly Decoration[];
+  groupKeys: readonly string[];
+};
+
+/**
+ * Inline children are grouped by the marks that they share, with a
+ * group per mark, nested from the outside in. Find the keys that the
+ * groups holding the child at `index` are rendered with.
+ */
+function groupKeysFor(children: readonly Child[], index: number) {
+  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+  const marks = children[index]!.marks;
+  const keys: string[] = [];
+  let lo = 0;
+  let hi = children.length;
+  for (let depth = 0; depth <= marks.length; depth++) {
+    const mark = marks[depth];
+    const grouped = (child: Child) =>
+      mark
+        ? child.marks.length > depth &&
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+          child.marks[depth]!.eq(mark)
+        : child.marks.length == depth;
+    let start = index;
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    while (start > lo && grouped(children[start - 1]!)) start--;
+    let end = index + 1;
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    while (end < hi && grouped(children[end]!)) end++;
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    keys.push(children[start]!.key);
+    lo = start;
+    hi = end;
+  }
+  return keys;
+}
 
 type ChildHack = {
   type: "hack";
@@ -101,7 +157,25 @@ type ChildHack = {
   key: string;
 };
 
-type Child = ChildNode | ChildWidget | ChildNativeWidget | ChildHack;
+/**
+ * Stands in for the range of text that an in-progress IME composition
+ * owns. The DOM for it belongs to the browser, so this renders
+ * nothing.
+ */
+type ChildComposition = {
+  type: "composition";
+  text: string;
+  marks: readonly Mark[];
+  index: number;
+  key: string;
+};
+
+type Child =
+  | ChildNode
+  | ChildWidget
+  | ChildNativeWidget
+  | ChildHack
+  | ChildComposition;
 
 type SharedMarksProps = {
   childViews: Child[];
@@ -122,12 +196,14 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
     <NativeWidgetView key={child.key} widget={child.widget} getPos={getPos} />
   ) : child.type === "hack" ? (
     <child.component key={child.key} getPos={getPos} />
-  ) : child.node.isText ? (
+  ) : child.type === "composition" ? null : child.node.isText ? (
     <ChildDescriptionsContext.Consumer key={child.key}>
       {({ siblingsRef, parentRef }) => (
         <TextNodeView
           view={view}
           getPos={getPos}
+          childKey={child.key}
+          freezeWith={child.frozen}
           node={child.node}
           siblingsRef={siblingsRef}
           parentRef={parentRef}
@@ -136,7 +212,7 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
       )}
     </ChildDescriptionsContext.Consumer>
   ) : (
-    <RemountableNodeView
+    <NodeView
       key={child.key}
       getPos={getPos}
       keyNode={child.keyNode}
@@ -149,8 +225,10 @@ const ChildView = memo(function ChildView({ child }: { child: Child }) {
 
 const InlinePartition = memo(function InlinePartition({
   childViews,
+  groupKey,
 }: {
   childViews: [Child, ...Child[]];
+  groupKey: string;
 }) {
   const firstChild = childViews[0];
   const getPos = useGetPos(firstChild);
@@ -167,12 +245,14 @@ const InlinePartition = memo(function InlinePartition({
   }
 
   return (
-    <MarkView key={firstChild.key} getPos={getPos} mark={firstMark} inline>
+    <MarkView key={groupKey} getPos={getPos} mark={firstMark} inline>
       <InlineView
-        key={firstChild.key}
+        key={groupKey}
         childViews={childViews.map((child) => ({
           ...child,
           marks: child.marks.slice(1),
+          ...(child.type === "node" &&
+            child.groupKeys && { groupKeys: child.groupKeys.slice(1) }),
         }))}
       />
     </MarkView>
@@ -207,14 +287,36 @@ const InlineView = memo(function InlineView({ childViews }: SharedMarksProps) {
     return [...acc, [child]];
   }, [] as Child[][]);
 
+  // A group is normally keyed by its first child. The group that
+  // holds the text that's being composed in keeps the key that it
+  // had, whatever happens to the children before that text.
+  let frozenKey: string | undefined;
+  for (const partition of partitioned) {
+    for (const child of partition) {
+      if (child.type === "node" && child.groupKeys) {
+        frozenKey = child.groupKeys[0];
+      }
+    }
+  }
+
   return (
     <>
       {partitioned.map((childViews) => {
         const firstChild = childViews[0];
         if (!firstChild) return null;
+        const frozen = childViews.some(
+          (child) => child.type === "node" && child.groupKeys
+        );
+        const key = frozen
+          ? // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+            frozenKey!
+          : firstChild.key === frozenKey
+          ? `${firstChild.key}:displaced`
+          : firstChild.key;
         return (
           <InlinePartition
-            key={firstChild.key}
+            key={key}
+            groupKey={key}
             childViews={childViews as [Child, ...Child[]]}
           />
         );
@@ -285,7 +387,7 @@ const ChildElement = memo(
             {element}
           </MarkView>
         ),
-        <RemountableNodeView
+        <NodeView
           key={child.key}
           getPos={getPos}
           keyNode={child.keyNode}
@@ -311,13 +413,7 @@ function createChildElements(children: Child[]): ReactNode[] {
   if (!children.length) return [];
 
   if (children.every((child) => child.type !== "node" || child.node.isInline)) {
-    return [
-      <InlineView
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        key={children[0]!.key}
-        childViews={children}
-      />,
-    ];
+    return [<InlineView key="inline" childViews={children} />];
   }
 
   return children.map((child) => {
@@ -339,7 +435,8 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   const byKeyRef = useRef<{
     children: Map<string, Child>;
     offsets: Map<string, number>;
-  }>({ children: new Map(), offsets: new Map() });
+    list: readonly Child[];
+  }>({ children: new Map(), offsets: new Map(), list: [] });
 
   const getInnerPos = useCallback(() => getPos() + 1, [getPos]);
   const getOffset = useCallback(
@@ -358,11 +455,13 @@ export const ChildNodeViews = memo(function ChildNodeViews({
 
   const offsetsByKey = new Map<string, number>();
   const childrenByKey = new Map<string, Child>();
+  let childList: readonly Child[] = [];
 
   useBeforeLayoutEffect(() => {
     byKeyRef.current = {
       children: childrenByKey,
       offsets: offsetsByKey,
+      list: childList,
     };
   });
 
@@ -373,10 +472,65 @@ export const ChildNodeViews = memo(function ChildNodeViews({
   let widgetChildren: Array<ChildNativeWidget | ChildWidget> = [];
   let lastNodeChild: ChildNode | null = null;
 
+  // While the browser is composing in text that we rendered, that
+  // text is held in place. If we don't know what to freeze
+  // (because all of this was just mounted, which
+  // means that the text node that was being composed in is gone),
+  // there's nothing left to protect.
+  let composition = parentKeyNode.composition;
+  if (composition && composition.key != null) {
+    const frozen = byKeyRef.current.children.get(composition.key);
+    if (!frozen || frozen.type !== "node" || !frozen.node.isText) {
+      composition = null;
+    }
+  }
+
+  function addNode(
+    childNode: Node,
+    keyNode: KeyNode,
+    outerDeco: readonly Decoration[],
+    innerDeco: DecorationSource,
+    offset: number,
+    index: number
+  ) {
+    const key = keyNode.key;
+    const child: ChildNode = {
+      type: "node",
+      keyNode,
+      node: childNode,
+      marks: childNode.marks,
+      innerDeco,
+      outerDeco,
+      index,
+      key: keyNode.key,
+    };
+
+    adjustWidgetMarksBack(widgetChildren, child);
+
+    const prevChild = byKeyRef.current.children.get(key);
+    if (prevChild && areChildrenEqual(prevChild, child)) {
+      offsetsByKey.set(key, offset);
+      childrenByKey.set(key, prevChild);
+      lastNodeChild = prevChild as ChildNode;
+    } else {
+      offsetsByKey.set(key, offset);
+      childrenByKey.set(key, child);
+      lastNodeChild = child;
+    }
+    keysSeen.set(key, keysSeen.size);
+    widgetChildren = [];
+  }
+
   iterDeco(
     node,
     innerDecorations,
     (widget, isNative, offset, index, insideNode) => {
+      // Like prosemirror-view, don't draw widgets in the middle of
+      // the text that's being composed.
+      if (composition && offset > composition.from && offset < composition.to) {
+        return;
+      }
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const widgetMarks = ((widget as any).type.spec.marks as Mark[]) ?? [];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -430,40 +584,134 @@ export const ChildNodeViews = memo(function ChildNodeViews({
       widgetChildren.push(child);
     },
     (childNode, outerDeco, innerDeco, offset, index) => {
+      const positional = !parentKeyNode.children[index];
       const keyNode = parentKeyNode.children[index] ?? {
         key: `${parentKeyNode.key}-${offset}`,
         // This fallback only occurs for text nodes split
         // by widgets (index === -1), so we can always set
         // children to []
         children: [],
-        frozen: false,
-      };
-      const key = keyNode.key;
-      const child: ChildNode = {
-        type: "node",
-        keyNode,
-        node: childNode,
-        marks: childNode.marks,
-        innerDeco,
-        outerDeco,
-        index,
-        key: keyNode.key,
+        composition: null,
       };
 
-      adjustWidgetMarksBack(widgetChildren, child);
-
-      const prevChild = byKeyRef.current.children.get(key);
-      if (prevChild && areChildrenEqual(prevChild, child)) {
-        offsetsByKey.set(key, offset);
-        childrenByKey.set(key, prevChild);
-        lastNodeChild = prevChild as ChildNode;
-      } else {
-        offsetsByKey.set(key, offset);
-        childrenByKey.set(key, child);
-        lastNodeChild = child;
+      const end = offset + childNode.nodeSize;
+      if (
+        !composition ||
+        !childNode.isText ||
+        offset >= composition.to ||
+        end <= composition.from
+      ) {
+        addNode(
+          childNode,
+          // The key of the text that's being composed in stays with
+          // the composed text. And keys that are based on a position
+          // can end up on a different node, on the other side of that
+          // text, which would have React move it out of the way.
+          composition &&
+            composition.key != null &&
+            (positional || composition.key === keyNode.key)
+            ? {
+                ...keyNode,
+                key: `${keyNode.key}:${
+                  end <= composition.from ? "before" : "after"
+                }`,
+              }
+            : keyNode,
+          outerDeco,
+          innerDeco,
+          offset,
+          index
+        );
+        return;
       }
-      keysSeen.set(key, keysSeen.size);
-      widgetChildren = [];
+
+      // This text overlaps with the text that the browser is
+      // composing. Render the parts of it that stick out on either
+      // side. The part that the composition owns keeps rendering
+      // what it did, if we rendered the text node that it's in, and
+      // nothing if the browser created that.
+      const cutFrom = Math.max(composition.from - offset, 0);
+      const cutTo = Math.min(composition.to - offset, childNode.nodeSize);
+      if (cutFrom > 0) {
+        addNode(
+          childNode.cut(0, cutFrom),
+          { ...keyNode, key: `${keyNode.key}:before` },
+          outerDeco,
+          innerDeco,
+          offset,
+          -1
+        );
+      }
+      const prevFrozen =
+        composition.key == null
+          ? undefined
+          : byKeyRef.current.children.get(composition.key);
+
+      if (
+        composition.key != null &&
+        prevFrozen?.type === "node" &&
+        prevFrozen.node.isText
+      ) {
+        if (!childrenByKey.has(composition.key)) {
+          const frozen: Frozen = prevFrozen.frozen ?? {
+            node: prevFrozen.node,
+            outerDeco: prevFrozen.outerDeco,
+            groupKeys: groupKeysFor(
+              byKeyRef.current.list,
+              byKeyRef.current.list.indexOf(prevFrozen)
+            ),
+          };
+          const child: ChildNode = {
+            type: "node",
+            keyNode: prevFrozen.keyNode,
+            node: node.type.schema.text(
+              node.textBetween(composition.from, composition.to),
+              childNode.marks
+            ),
+            marks: prevFrozen.marks,
+            innerDeco: prevFrozen.innerDeco,
+            outerDeco: frozen.outerDeco,
+            index,
+            key: composition.key,
+            frozen: frozen,
+            groupKeys: frozen.groupKeys,
+          };
+          adjustWidgetMarksBack(widgetChildren, child);
+          const kept = areChildrenEqual(prevFrozen, child) ? prevFrozen : child;
+          offsetsByKey.set(child.key, composition.from);
+          childrenByKey.set(child.key, kept);
+          keysSeen.set(child.key, keysSeen.size);
+          lastNodeChild = kept;
+          widgetChildren = [];
+        }
+      } else if (!childrenByKey.has(COMPOSITION_KEY)) {
+        const child: ChildComposition = {
+          type: "composition",
+          text: node.textBetween(composition.from, composition.to),
+          marks: [],
+          index,
+          key: COMPOSITION_KEY,
+        };
+        const prevChild = byKeyRef.current.children.get(COMPOSITION_KEY);
+        offsetsByKey.set(COMPOSITION_KEY, composition.from);
+        childrenByKey.set(
+          COMPOSITION_KEY,
+          prevChild && areChildrenEqual(prevChild, child) ? prevChild : child
+        );
+        keysSeen.set(COMPOSITION_KEY, keysSeen.size);
+        lastNodeChild = null;
+        widgetChildren = [];
+      }
+      if (cutTo < childNode.nodeSize) {
+        addNode(
+          childNode.cut(cutTo),
+          { ...keyNode, key: `${keyNode.key}:after` },
+          outerDeco,
+          innerDeco,
+          offset + cutTo,
+          -1
+        );
+      }
     }
   );
 
@@ -477,11 +725,13 @@ export const ChildNodeViews = memo(function ChildNodeViews({
 
     if (
       !lastChild ||
-      lastChild.type !== "node" ||
-      (lastChild.node.isInline && !lastChild.node.isText) ||
-      // RegExp.test actually handles undefined just fine
-      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-      /\n$/.test(lastChild.node.text!)
+      (lastChild.type === "composition"
+        ? /\n$/.test(lastChild.text)
+        : lastChild.type !== "node" ||
+          (lastChild.node.isInline && !lastChild.node.isText) ||
+          // RegExp.test actually handles undefined just fine
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+          /\n$/.test(lastChild.node.text!))
     ) {
       children.push(
         {
@@ -511,6 +761,8 @@ export const ChildNodeViews = memo(function ChildNodeViews({
       );
     }
   }
+
+  childList = children;
 
   const childElements = createChildElements(children);
 

@@ -92,6 +92,7 @@ import "prosemirror-view/style/prosemirror.css";
   - [`useSelectNode`](#useselectnode)
   - [`useIsNodeSelected`](#useisnodeselected)
   - [`useIsComposingIn`](#useiscomposingin)
+    - [How compositions are rendered](#how-compositions-are-rendered)
   - [`widget`](#widget)
   - [`reorderSiblings`](#reordersiblings)
   - [`reactKeysPluginKey`](#reactkeyspluginkey)
@@ -787,7 +788,32 @@ type useIsComposingIn = (): boolean
 ```
 
 This hook can be used within a node view component to subscribe to a boolean
-value determining whether an IME composition is active inside the node.
+value determining whether an IME composition is active directly inside the node
+(that is, in the node's own inline content, not in that of a descendant).
+
+It becomes true with the first change that the composition makes to the
+document, and stays true until the composed text has been handed back to React,
+shortly after the browser's `compositionend` event. If the node is split while
+it's being composed in, the hook stays true for the part that holds the
+composition.
+
+#### How compositions are rendered
+
+While the browser is composing text, React ProseMirror leaves the DOM text node
+that it's composing in alone, and keeps rendering everything else, including the
+rest of the node that it's in. Every change that the composition makes is
+applied to the editor state as it happens.
+
+This has two visible consequences for the text that's being composed in, both of
+which match ProseMirror View's behavior:
+
+- It keeps the marks and decorations that it had when the composition started.
+  Changes to those (including to mark views that wrap it) show up when the
+  composition ends.
+- Widgets positioned in the middle of it aren't rendered until the composition
+  ends.
+
+Node views and mark views are not remounted when a composition starts or ends.
 
 ### `widget`
 
@@ -824,6 +850,17 @@ type reorderSiblings = (pos: number, order: number[]): Command
 
 A PluginKey that can be used to retrieve the current `reactKeys` plugin state
 from the EditorState. You almost certainly do not need this!
+
+```ts
+interface ReactKeysPluginState {
+  posToKey: Map<number, string>;
+  keyToPos: Map<string, number>;
+}
+```
+
+The plugin state maps the position of each node in the document to its React
+key, and back. Anything else that you may find in the plugin's state at runtime
+is an implementation detail, and can change in any release.
 
 #### When should I use this?
 
